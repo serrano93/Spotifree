@@ -1,0 +1,12 @@
+.venv/
+captures/
+.winrec/
+*.opus
+*.flac
+*.mp3
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
