@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="es" data-motion="full">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#0b0d0d" />
+  <title>Spotifree</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+</head>
+<body>
+  <div id="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-logo" viewBox="0 0 64 64" aria-hidden="true">
+          <circle cx="32" cy="32" r="30" fill="#1DB954" />
+          <text x="32" y="49" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-weight="700" font-size="48" fill="#121212">f</text>
+        </svg>
+        <div class="brand-text">
+          <span class="brand-name">Spotifree</span>
+          <span class="brand-sub" id="top-subtitle">Móvil</span>
+        </div>
+      </div>
+
+      <button class="motion-btn" id="btn-motion" type="button" aria-label="Alternar animaciones">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3v3m0 12v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M3 12h3m12 0h3M4.9 19.1 7 17m10-10 2.1-2.1" />
+        </svg>
+        <span id="motion-label">Sí</span>
+      </button>
+    </header>
+
+    <main class="workspace" id="workspace">
+      <section class="view is-active" id="view-library" data-view="library" aria-label="Biblioteca"></section>
+      <section class="view" id="view-sync" data-view="sync" aria-label="Sincronizar"></section>
+      <section class="view" id="view-share" data-view="share" aria-label="Compartir"></section>
+    </main>
+
+    <!-- Mini-player flotante -->
+    <div class="mini-player hidden" id="mini-player" role="region" aria-label="Reproductor">
+      <div class="mini-progress-track" aria-hidden="true">
+        <div class="mini-progress-fill" id="mini-progress-fill"></div>
+      </div>
+      <button class="mini-main" id="mini-open" type="button">
+        <div class="cover-frame mini-cover" id="mini-cover">
+          <span class="cover-ph">♪</span>
+        </div>
+        <div class="mini-meta">
+          <div class="mini-title" id="mini-title">—</div>
+          <div class="mini-sub" id="mini-sub">—</div>
+        </div>
+      </button>
+      <button class="mini-icon-btn" id="mini-toggle" type="button" aria-label="Reproducir o pausar">
+        <svg id="mini-icon-play" viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>
+        <svg id="mini-icon-pause" class="hidden" viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+      </button>
+      <button class="mini-icon-btn" id="mini-next" type="button" aria-label="Siguiente pista">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M16 5h2v14h-2zM5 19V5l9.5 7z"/></svg>
+      </button>
+    </div>
+
+    <!-- Barra inferior -->
+    <nav class="bottom-nav" aria-label="Navegación principal">
+      <button class="nav-item is-active" type="button" data-nav="library" aria-label="Biblioteca">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/></svg>
+        <span>Biblioteca</span>
+      </button>
+      <button class="nav-item" type="button" data-nav="sync" aria-label="Sincronizar">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zm4 4h3v3h-3zm0-4h3v2m-4 2v3"/></svg>
+        <span>Sincronizar</span>
+      </button>
+      <button class="nav-item" type="button" data-nav="share" aria-label="Compartir">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4m0-11-6.8 4"/></svg>
+        <span>Compartir</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Now Playing Full-Screen Sheet -->
+  <div class="now-overlay hidden" id="now-overlay" role="dialog" aria-modal="true" aria-labelledby="now-title">
+    <div class="now-ambient" id="now-ambient" aria-hidden="true"></div>
+    <div class="now-sheet">
+      <header class="now-head">
+        <button class="now-icon-btn" id="now-close" type="button" aria-label="Cerrar reproductor">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <span class="eyebrow">Reproduciendo</span>
+        <button class="now-icon-btn" id="now-share" type="button" aria-label="Compartir esta pista por QR">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4m0-11-6.8 4"/></svg>
+        </button>
+      </header>
+
+      <div class="cover-frame now-cover" id="now-cover">
+        <span class="cover-ph">♪</span>
+      </div>
+
+      <div class="now-meta">
+        <h2 class="now-title" id="now-title">—</h2>
+        <p class="now-sub" id="now-sub">—</p>
+      </div>
+
+      <div class="now-seek-wrap">
+        <input class="now-seek" id="now-seek" type="range" min="0" max="1000" value="0" aria-label="Posición de reproducción" />
+        <div class="now-times">
+          <span id="now-cur">00:00</span>
+          <span id="now-dur">00:00</span>
+        </div>
+      </div>
+
+      <div class="now-controls">
+        <button class="ctrl-btn" id="now-shuffle" type="button" aria-label="Aleatorio">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="m15 15 6 6"/><path d="m4 4 5 5"/></svg>
+        </button>
+        <button class="ctrl-btn" id="now-prev" type="button" aria-label="Anterior">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M6 5h2v14H6zm3.5 7L19 5v14z"/></svg>
+        </button>
+        <button class="ctrl-play" id="now-toggle" type="button" aria-label="Reproducir o pausar">
+          <svg id="now-icon-play" viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>
+          <svg id="now-icon-pause" class="hidden" viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+        </button>
+        <button class="ctrl-btn" id="now-next" type="button" aria-label="Siguiente">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M16 5h2v14h-2zM5 19V5l9.5 7z"/></svg>
+        </button>
+        <button class="ctrl-btn" id="now-repeat" type="button" aria-label="Repetir">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+        </button>
+      </div>
+
+      <div class="lyrics-card" id="now-lyrics-card">
+        <div class="lyrics-empty" id="now-lyrics-empty">Sin letra sincronizada (.lrc) para esta pista.</div>
+        <div class="lyrics-lines" id="now-lyrics-lines"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Action / Confirm Modal -->
+  <dialog class="sheet-dialog" id="confirm-dialog">
+    <h3 id="confirm-title">Confirmar</h3>
+    <p id="confirm-body">¿Continuar?</p>
+    <div class="dialog-actions">
+      <button class="soft-btn" id="confirm-cancel" type="button">Cancelar</button>
+      <button class="primary-btn" id="confirm-ok" type="button">Aceptar</button>
+    </div>
+  </dialog>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

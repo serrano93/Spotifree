@@ -18,6 +18,7 @@ from .library import export_clean_music, find_existing_track, remove_track_files
 from .maintenance import run_maintenance
 from .session import RecorderSession
 from .settings import is_startup_enabled, load_settings, save_settings, set_startup_enabled
+from .sync_server import SyncShareServer
 from .util import setup_logging
 
 log = logging.getLogger("winrec.webui")
@@ -110,6 +111,7 @@ class SpotifreeController:
         self._session_by_id: dict[str, dict] = {}
         self._maint_running = False
         self._export_running = False
+        self._sync = SyncShareServer()
 
         self.on_state_change = None  # hook para actualizar icono de bandeja
         self.pick_folder_fn = None   # hook hacia pywebview FileDialog.FOLDER
@@ -648,6 +650,32 @@ class SpotifreeController:
         threading.Thread(target=_worker, name="webui-export", daemon=True).start()
         return True
 
+    def sync_status(self) -> dict:
+        return self._sync.status()
+
+    def start_sync_share(self, body: dict | None = None) -> dict:
+        body = body or {}
+        scope = str(body.get("scope") or "complete")
+        track_ids = body.get("track_ids")
+        if not isinstance(track_ids, list):
+            track_ids = None
+        ip_override = body.get("ip") or None
+        sender_name = body.get("sender_name") or None
+        st = self._sync.start(
+            Path(self.cfg.out_dir),
+            scope=scope,
+            track_ids=track_ids,
+            ip_override=ip_override,
+            sender_name=sender_name,
+            on_progress=lambda s: self.broadcast("sync_status", s),
+        )
+        return st
+
+    def stop_sync_share(self) -> dict:
+        st = self._sync.stop()
+        self.broadcast("sync_status", st)
+        return st
+
 
 def _make_handler(ctrl: SpotifreeController):
     class Handler(BaseHTTPRequestHandler):
@@ -800,6 +828,8 @@ def _make_handler(ctrl: SpotifreeController):
             if path == "/api/lyrics":
                 rel = (qs.get("rel") or [""])[0]
                 return self._send_json(ctrl.read_lyrics(rel))
+            if path == "/api/sync/status":
+                return self._send_json(ctrl.sync_status())
             self.send_error(404)
 
         def do_POST(self):  # noqa: N802
@@ -850,6 +880,12 @@ def _make_handler(ctrl: SpotifreeController):
                         ctrl.hide_window_fn()
                         return self._send_json({"ok": True})
                     return self._send_json({"ok": False})
+                if path == "/api/sync/start":
+                    st = ctrl.start_sync_share(body)
+                    return self._send_json({"ok": True, **st})
+                if path == "/api/sync/stop":
+                    st = ctrl.stop_sync_share()
+                    return self._send_json({"ok": True, **st})
                 self.send_error(404)
             except Exception as exc:
                 log.exception("error en POST %s", path)
@@ -980,6 +1016,7 @@ def run_webui(cfg: Config | None = None):
         log.debug("bandeja del sistema no disponible", exc_info=True)
 
     def _on_closed():
+        ctrl.stop_sync_share()
         ctrl.stop_session()
         icon = tray_icon_holder.get("icon")
         if icon is not None:

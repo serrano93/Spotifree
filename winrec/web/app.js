@@ -28,6 +28,11 @@
     lastSharedTitle: null,
     lastSharedGroupCover: null,
     lastSharedGroupTitle: null,
+    syncScope: "complete",
+    syncSelectedIds: new Set(),
+    syncIp: "",
+    syncFilter: "",
+    syncOpen: false,
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -435,6 +440,7 @@
               <p class="group-hero-sub">${artistInfo.albumCount} álbum${artistInfo.albumCount === 1 ? "" : "es"} · ${artistInfo.trackCount} pista${artistInfo.trackCount === 1 ? "" : "s"} · ${fmtDur(artistInfo.totalDuration)} · ${fmtSize(artistInfo.totalBytes)}</p>
               <div class="group-hero-actions">
                 <button class="primary-btn" type="button" data-play-hero="true"${orderedMatchedTracks.length ? "" : " disabled"}>Reproducir todo</button>
+                <button class="soft-btn accent-outline" type="button" data-sync-hero="true"${orderedMatchedTracks.length ? "" : " disabled"}>Enviar al móvil</button>
               </div>
             </div>
           </div>
@@ -483,6 +489,7 @@
             <p class="group-hero-sub">${esc(subParts.join(" · "))}</p>
             <div class="group-hero-actions">
               <button class="primary-btn" type="button" data-play-hero="true"${albumMatched.length ? "" : " disabled"}>Reproducir todo</button>
+              <button class="soft-btn accent-outline" type="button" data-sync-hero="true"${albumMatched.length ? "" : " disabled"}>Enviar al móvil</button>
             </div>
           </div>
         </div>
@@ -981,6 +988,128 @@
     else toast("Ya hay una exportación en curso");
   }
 
+  // --- QR Sync Modal ---
+  function renderSyncStatus(st) {
+    if (!st) return;
+    const qrBox = $("#sync-qr-box");
+    if (st.qr_svg) qrBox.innerHTML = st.qr_svg;
+    else if (st.total_tracks === 0) qrBox.innerHTML = `<span class="sync-qr-loading">Sin pistas seleccionadas</span>`;
+    $("#sync-count-chip").textContent = `${st.total_tracks || 0} pista${st.total_tracks === 1 ? "" : "s"}`;
+    $("#sync-size-chip").textContent = fmtSize(st.total_bytes || 0);
+    $("#sync-uri-input").value = st.uri || "";
+
+    const line = $("#sync-status-line");
+    const text = $("#sync-status-text");
+    if (st.active) {
+      line.classList.add("is-active");
+      if (st.audio_sent > 0) {
+        text.textContent = `Enviadas ${st.audio_sent}/${st.total_tracks} · ${fmtSize(st.bytes_sent || 0)}`;
+      } else if (st.manifest_requests > 0) {
+        text.textContent = "Móvil conectado. Listo para descargar…";
+      } else {
+        text.textContent = `Esperando móvil en ${st.ip}:${st.port}…`;
+      }
+    } else {
+      line.classList.remove("is-active");
+      text.textContent = "Servidor detenido";
+    }
+
+    const ipWrap = $("#sync-ip-wrap");
+    const ipSel = $("#sync-ip-select");
+    const ips = st.ips || [];
+    if (ips.length > 1) {
+      ipWrap.classList.remove("hidden");
+      ipSel.innerHTML = ips
+        .map((d) => `<option value="${esc(d.ip)}">${esc(d.ip)} (${esc(d.iface)})</option>`)
+        .join("");
+      ipSel.value = st.ip || ips[0].ip;
+    } else {
+      ipWrap.classList.add("hidden");
+    }
+  }
+
+  function renderSyncChecklist() {
+    const wrap = $("#sync-checklist");
+    const q = state.syncFilter.trim().toLowerCase();
+    const list = (state.library || []).filter((it) => {
+      if (!q) return true;
+      return `${it.artist} ${it.title} ${it.album}`.toLowerCase().includes(q);
+    });
+    if (!list.length) {
+      wrap.innerHTML = `<div class="empty-hint" style="padding:10px;text-align:center">No hay pistas que coincidan.</div>`;
+      return;
+    }
+    wrap.innerHTML = list
+      .map((it) => {
+        const checked = state.syncSelectedIds.has(it.id) ? "checked" : "";
+        return `
+          <label class="sync-check-row">
+            <input type="checkbox" data-sync-id="${esc(it.id)}" ${checked} />
+            <span class="sync-check-title">${esc(it.artist ? `${it.artist} — ` : "")}${esc(it.title)}</span>
+            <span class="sync-check-size">${fmtSize(it.size_bytes)}</span>
+          </label>`;
+      })
+      .join("");
+  }
+
+  function syncScopeButtons() {
+    $$("[data-sync-scope]").forEach((b) => {
+      const on = b.dataset.syncScope === state.syncScope;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-selected", String(on));
+    });
+    $("#sync-custom-panel").classList.toggle("hidden", state.syncScope !== "custom");
+  }
+
+  async function restartSyncShare() {
+    if (!state.syncOpen) return;
+    $("#sync-qr-box").innerHTML = `<span class="sync-qr-loading">Generando QR…</span>`;
+    try {
+      const payload = {
+        scope: state.syncScope,
+        ip: state.syncIp || null,
+        track_ids: state.syncScope === "custom" ? Array.from(state.syncSelectedIds) : null,
+      };
+      const st = await api("/api/sync/start", { method: "POST", body: JSON.stringify(payload) });
+      renderSyncStatus(st);
+    } catch (err) {
+      toast(`Error al iniciar QR: ${err.message}`, "err");
+      $("#sync-qr-box").innerHTML = `<span class="sync-qr-loading">Error al generar QR</span>`;
+    }
+  }
+
+  function openSyncModal(preselectedIds = null) {
+    if (Array.isArray(preselectedIds) && preselectedIds.length) {
+      state.syncScope = "custom";
+      state.syncSelectedIds = new Set(preselectedIds);
+    } else {
+      state.syncScope = "complete";
+      state.syncSelectedIds = new Set((state.library || []).map((x) => x.id));
+    }
+    state.syncFilter = "";
+    $("#sync-custom-search").value = "";
+    syncScopeButtons();
+    renderSyncChecklist();
+    state.syncOpen = true;
+    withViewTransition(() => {
+      $("#sync-overlay").classList.remove("hidden");
+      $("#app-shell").classList.add("is-blurred");
+    });
+    restartSyncShare();
+  }
+
+  function closeSyncModal() {
+    if (!state.syncOpen) return;
+    state.syncOpen = false;
+    api("/api/sync/stop", { method: "POST" }).catch(() => {});
+    withViewTransition(() => {
+      $("#sync-overlay").classList.add("hidden");
+      if ($("#detail-overlay").classList.contains("hidden")) {
+        $("#app-shell").classList.remove("is-blurred");
+      }
+    });
+  }
+
   // --- SSE ---
   function connectEvents() {
     const es = new EventSource("/api/events");
@@ -1054,6 +1183,11 @@
       const s = JSON.parse(e.data);
       toast(`Exportadas ${s.copied} pistas (+ ${s.lrc_copied} letras) a ${s.dest}`, "ok");
     });
+    es.addEventListener("sync_status", (e) => {
+      if (state.syncOpen) {
+        try { renderSyncStatus(JSON.parse(e.data)); } catch {}
+      }
+    });
     es.addEventListener("error", (e) => {
       if (e.data) {
         try { toast(JSON.parse(e.data).message || "Error", "err"); } catch {}
@@ -1088,6 +1222,7 @@
     dock.addEventListener("click", (e) => {
       const act = e.target.closest("[data-action]");
       if (!act) return;
+      if (act.dataset.action === "sync") openSyncModal();
       if (act.dataset.action === "folder") api("/api/folder/open", { method: "POST" });
       if (act.dataset.action === "export") runExportAction();
       if (act.dataset.action === "tray") api("/api/window/tray", { method: "POST" });
@@ -1132,6 +1267,61 @@
     );
     $("#btn-maint").addEventListener("click", runMaintenanceAction);
     $("#btn-export").addEventListener("click", runExportAction);
+    $("#btn-sync").addEventListener("click", () => openSyncModal());
+
+    // Sync QR Modal bindings
+    $("#sync-close").addEventListener("click", closeSyncModal);
+    $("#sync-overlay").addEventListener("click", (e) => {
+      if (e.target.id === "sync-overlay") closeSyncModal();
+    });
+    $$("[data-sync-scope]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.syncScope = btn.dataset.syncScope;
+        if (state.syncScope === "custom" && !state.syncSelectedIds.size) {
+          state.syncSelectedIds = new Set((state.library || []).map((x) => x.id));
+        }
+        syncScopeButtons();
+        renderSyncChecklist();
+        restartSyncShare();
+      })
+    );
+    $("#sync-ip-select").addEventListener("change", (e) => {
+      state.syncIp = e.target.value;
+      restartSyncShare();
+    });
+    $("#sync-custom-search").addEventListener("input", (e) => {
+      state.syncFilter = e.target.value;
+      renderSyncChecklist();
+    });
+    $("#sync-checklist").addEventListener("change", (e) => {
+      const cb = e.target.closest("[data-sync-id]");
+      if (!cb) return;
+      if (cb.checked) state.syncSelectedIds.add(cb.dataset.syncId);
+      else state.syncSelectedIds.delete(cb.dataset.syncId);
+      restartSyncShare();
+    });
+    $("#sync-select-all").addEventListener("click", () => {
+      state.syncSelectedIds = new Set((state.library || []).map((x) => x.id));
+      renderSyncChecklist();
+      restartSyncShare();
+    });
+    $("#sync-select-none").addEventListener("click", () => {
+      state.syncSelectedIds.clear();
+      renderSyncChecklist();
+      restartSyncShare();
+    });
+    $("#sync-copy-uri").addEventListener("click", async () => {
+      const val = $("#sync-uri-input").value;
+      if (!val) return;
+      try {
+        await navigator.clipboard.writeText(val);
+        toast("Enlace copiado", "ok");
+      } catch {
+        $("#sync-uri-input").select();
+        document.execCommand("copy");
+        toast("Enlace copiado", "ok");
+      }
+    });
 
     // Click rows/cards → Detail (Shared element) or Drill-down
     $("#session-list").addEventListener("click", (e) => {
@@ -1155,6 +1345,11 @@
       const heroPlayBtn = e.target.closest("[data-play-hero]");
       if (heroPlayBtn && currentHeroQueue.length) {
         openDetail(currentHeroQueue[0], null, currentHeroQueue, true);
+        return;
+      }
+      const heroSyncBtn = e.target.closest("[data-sync-hero]");
+      if (heroSyncBtn && currentHeroQueue.length) {
+        openSyncModal(currentHeroQueue.map((x) => x.id));
         return;
       }
       const albPlayBtn = e.target.closest("[data-play-queue]");
@@ -1192,7 +1387,10 @@
       if (e.target.id === "detail-overlay") closeDetail();
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !$("#detail-overlay").classList.contains("hidden")) closeDetail();
+      if (e.key === "Escape") {
+        if (state.syncOpen) closeSyncModal();
+        else if (!$("#detail-overlay").classList.contains("hidden")) closeDetail();
+      }
     });
     $("#detail-reveal").addEventListener("click", () => {
       if (!state.detailItem) return;

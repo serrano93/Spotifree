@@ -122,7 +122,14 @@
 
           <div class="lib-actions">
             <button class="soft-btn" id="btn-maint" type="button">Repasar</button>
-            <button class="soft-btn accent-outline" id="btn-export" type="button">Exportar música</button>
+            <button class="soft-btn" id="btn-export" type="button">Exportar música</button>
+            <button class="soft-btn accent-outline" id="btn-sync" type="button">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>
+                <path d="M14 14h3v3h-3zm4 4h3v3h-3zm0-4h3v2m-4 2v3"/>
+              </svg>
+              <span>Sincronizar móvil</span>
+            </button>
           </div>
         </div>
 
@@ -241,6 +248,9 @@
         <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01A1.65 1.65 0 0 0 9 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
       <span class="dock-sep" aria-hidden="true"></span>
+      <button class="dock-item" type="button" data-action="sync" data-tip="Sincronizar móvil" aria-label="Sincronizar móvil">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zm4 4h3v3h-3zm0-4h3v2m-4 2v3"/></svg>
+      </button>
       <button class="dock-item" type="button" data-action="folder" data-tip="Abrir carpeta" aria-label="Abrir carpeta">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
       </button>
@@ -302,6 +312,67 @@
       <div class="lyrics-box" id="lyrics-box">
         <div class="lyrics-empty" id="lyrics-empty">Sin letra sincronizada (.lrc) para esta pista.</div>
         <div class="lyrics-lines" id="lyrics-lines"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Overlay de sincronización móvil por QR (Blur) -->
+  <div class="detail-overlay hidden" id="sync-overlay" role="dialog" aria-modal="true" aria-labelledby="sync-title">
+    <div class="detail-card sync-card">
+      <button class="detail-close" id="sync-close" type="button" aria-label="Cerrar sincronización">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+
+      <span class="eyebrow">Wi-Fi local · spotifree-sync v1</span>
+      <h2 class="detail-title" id="sync-title">Sincronizar con el móvil</h2>
+      <p class="detail-sub">Abre Spotifree en tu móvil, pulsa «Escanear QR» y descarga tu biblioteca sin cables ni nube.</p>
+
+      <div class="sync-controls">
+        <div class="segmented" role="tablist" aria-label="Qué enviar al móvil">
+          <button class="seg-btn is-active" type="button" data-sync-scope="complete" role="tab" aria-selected="true">Completas</button>
+          <button class="seg-btn" type="button" data-sync-scope="all" role="tab" aria-selected="false">Todas</button>
+          <button class="seg-btn" type="button" data-sync-scope="custom" role="tab" aria-selected="false">Elegir pistas</button>
+        </div>
+
+        <label class="sync-ip-wrap hidden" id="sync-ip-wrap">
+          <span>Red</span>
+          <select id="sync-ip-select"></select>
+        </label>
+      </div>
+
+      <div class="sync-body">
+        <div class="sync-qr-col">
+          <div class="sync-qr-box" id="sync-qr-box" aria-label="Código QR de sincronización">
+            <span class="sync-qr-loading">Generando QR…</span>
+          </div>
+          <div class="sync-status-line" id="sync-status-line">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="sync-status-text">Esperando móvil…</span>
+          </div>
+        </div>
+
+        <div class="sync-info-col">
+          <div class="sync-stats-row">
+            <span class="chip is-green" id="sync-count-chip">0 pistas</span>
+            <span class="chip" id="sync-size-chip">0 MB</span>
+          </div>
+
+          <div class="sync-custom-panel hidden" id="sync-custom-panel">
+            <div class="sync-custom-head">
+              <input id="sync-custom-search" type="search" placeholder="Filtrar pistas…" autocomplete="off" />
+              <button class="soft-btn" id="sync-select-all" type="button">Todas</button>
+              <button class="soft-btn" id="sync-select-none" type="button">Ninguna</button>
+            </div>
+            <div class="sync-checklist" id="sync-checklist"></div>
+          </div>
+
+          <div class="sync-uri-row">
+            <input id="sync-uri-input" type="text" readonly aria-label="Enlace de sincronización" />
+            <button class="soft-btn" id="sync-copy-uri" type="button">Copiar</button>
+          </div>
+
+          <p class="sync-hint">PC y móvil deben estar en el mismo Wi-Fi (o usando la zona Wi-Fi del móvil). Si no conecta, permite Python en el Firewall de Windows para redes privadas.</p>
+        </div>
       </div>
     </div>
   </div>
