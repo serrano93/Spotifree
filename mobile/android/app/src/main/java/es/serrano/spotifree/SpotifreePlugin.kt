@@ -1,11 +1,17 @@
 package es.serrano.spotifree
 
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
+import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -24,7 +30,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-@CapacitorPlugin(name = "Spotifree")
+@CapacitorPlugin(
+    name = "Spotifree",
+    permissions = [
+        Permission(strings = ["android.permission.ACCESS_LOCAL_NETWORK"], alias = "localNetwork"),
+    ],
+)
 class SpotifreePlugin : Plugin() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var store: LibraryStore
@@ -86,9 +97,53 @@ class SpotifreePlugin : Plugin() {
         }
     }
 
+    private fun needsLocalNetworkPermission(): Boolean =
+        Build.VERSION.SDK_INT >= 37 &&
+            ContextCompat.checkSelfPermission(context, "android.permission.ACCESS_LOCAL_NETWORK") !=
+            PackageManager.PERMISSION_GRANTED
+
+    private fun handleLocalNetworkDenied(call: PluginCall) {
+        call.reject("Necesitas permitir el acceso a la red local (Dispositivos cercanos) para conectar por Wi-Fi.")
+    }
+
+    @PermissionCallback
+    private fun onLocalNetworkPermissionForFetch(call: PluginCall) {
+        if (getPermissionState("localNetwork") == PermissionState.GRANTED || !needsLocalNetworkPermission()) {
+            doFetchManifest(call)
+        } else {
+            handleLocalNetworkDenied(call)
+        }
+    }
+
+    @PermissionCallback
+    private fun onLocalNetworkPermissionForSync(call: PluginCall) {
+        if (getPermissionState("localNetwork") == PermissionState.GRANTED || !needsLocalNetworkPermission()) {
+            doSyncTracks(call)
+        } else {
+            handleLocalNetworkDenied(call)
+        }
+    }
+
+    @PermissionCallback
+    private fun onLocalNetworkPermissionForShare(call: PluginCall) {
+        if (getPermissionState("localNetwork") == PermissionState.GRANTED || !needsLocalNetworkPermission()) {
+            doStartShare(call)
+        } else {
+            handleLocalNetworkDenied(call)
+        }
+    }
+
     // ---- Sincronización LAN (PC o amigo → este móvil) ----
     @PluginMethod
     fun fetchManifest(call: PluginCall) {
+        if (needsLocalNetworkPermission()) {
+            requestPermissionForAlias("localNetwork", call, "onLocalNetworkPermissionForFetch")
+            return
+        }
+        doFetchManifest(call)
+    }
+
+    private fun doFetchManifest(call: PluginCall) {
         val baseUrl = (call.getString("url") ?: "").trim().trimEnd('/')
         val token = (call.getString("token") ?: "").trim()
         if (baseUrl.isEmpty() || token.isEmpty()) {
@@ -120,6 +175,14 @@ class SpotifreePlugin : Plugin() {
 
     @PluginMethod
     fun syncTracks(call: PluginCall) {
+        if (needsLocalNetworkPermission()) {
+            requestPermissionForAlias("localNetwork", call, "onLocalNetworkPermissionForSync")
+            return
+        }
+        doSyncTracks(call)
+    }
+
+    private fun doSyncTracks(call: PluginCall) {
         val baseUrl = (call.getString("url") ?: "").trim().trimEnd('/')
         val token = (call.getString("token") ?: "").trim()
         val tracks = call.getArray("tracks") ?: JSArray()
@@ -271,6 +334,14 @@ class SpotifreePlugin : Plugin() {
     // ---- Compartir móvil ↔ móvil ----
     @PluginMethod
     fun startShare(call: PluginCall) {
+        if (needsLocalNetworkPermission()) {
+            requestPermissionForAlias("localNetwork", call, "onLocalNetworkPermissionForShare")
+            return
+        }
+        doStartShare(call)
+    }
+
+    private fun doStartShare(call: PluginCall) {
         val idsArr = call.getArray("trackIds") ?: JSArray()
         val ids = buildList {
             for (i in 0 until idsArr.length()) {
