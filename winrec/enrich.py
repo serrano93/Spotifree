@@ -9,12 +9,13 @@ from pathlib import Path
 
 import httpx
 
-from .library import evaluate_completeness, relocate_track
+from .library import append_to_playlist, evaluate_completeness, relocate_track, safe_path_part
+from .lyrics import fetch_lyrics, save_lrc
 from .tags import embed_tags
 
 log = logging.getLogger("winrec.enrich")
 
-_USER_AGENT = "winrec/0.4.0 (local-windows-app)"
+_USER_AGENT = "Spotifree/0.5.0 (local-windows-app)"
 
 
 class Enricher:
@@ -29,9 +30,11 @@ class Enricher:
         deezer_min_interval_s: float = 0.4,
         musicbrainz_min_interval_s: float = 1.1,
         download_artwork: bool = True,
+        download_lyrics: bool = True,
         embed_tags_enabled: bool = True,
         organize_library: bool = False,
         separate_incomplete: bool = True,
+        generate_playlists: bool = True,
         on_enriched=None,
         start_worker: bool = True,
     ):
@@ -40,9 +43,11 @@ class Enricher:
         self._dz_min_interval = deezer_min_interval_s
         self._mb_min_interval = musicbrainz_min_interval_s
         self._download_artwork_enabled = download_artwork
+        self._download_lyrics_enabled = download_lyrics
         self._embed_tags_enabled = embed_tags_enabled
         self._organize_library = organize_library
         self._separate_incomplete = separate_incomplete
+        self._generate_playlists = generate_playlists
         self._on_enriched = on_enriched
         self._q: queue.Queue = queue.Queue()
         self._last_itunes_call = 0.0
@@ -82,6 +87,20 @@ class Enricher:
             art_file = self._download_artwork(seg_id, enriched["artwork_url"], target_dir=target_dir)
             if art_file:
                 enriched["artwork_file"] = art_file
+        if self._download_lyrics_enabled and title and artist:
+            album = (enriched or {}).get("album")
+            duration_s = (enriched or {}).get("duration_s")
+            lyr = fetch_lyrics(title, artist, album=album, duration_s=duration_s)
+            if lyr is not None:
+                if enriched is None:
+                    enriched = {"provider": "lrclib", "title": title, "artist": artist}
+                lrc_dest = Path(target_dir) if target_dir is not None else self._out_dir
+                lrc_file = save_lrc(lrc_dest, seg_id, lyr)
+                if lrc_file:
+                    enriched["lyrics_file"] = lrc_file
+                lyrics_text = lyr.get("synced") or lyr.get("plain")
+                if lyrics_text:
+                    enriched["_lyrics_text"] = lyrics_text
         return enriched
 
     def _run(self):
@@ -346,6 +365,7 @@ class Enricher:
             return None
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
+        lyrics_text = enriched.pop("_lyrics_text", None)
         doc["enriched"] = enriched
 
         cap = doc.setdefault("capture", {})
@@ -377,6 +397,7 @@ class Enricher:
                     "album": enriched.get("album") or src.get("album"),
                     "year": enriched.get("year"),
                     "genre": enriched.get("genre"),
+                    "lyrics": lyrics_text,
                 }
                 embed_tags(audio_path, meta, artwork_path=art_path, replaygain=cap.get("replaygain"))
 
@@ -390,6 +411,22 @@ class Enricher:
                 )
             except Exception:
                 log.exception("error reubicando %s tras enriquecer", path)
+
+        if self._generate_playlists and enriched.get("genre") and cap.get("complete") is not False:
+            try:
+                ref_doc = json.loads(path.read_text(encoding="utf-8"))
+                audio_file = ref_doc.get("file")
+                if audio_file:
+                    genre_pl = self._out_dir / "playlists" / f"{safe_path_part(enriched['genre'])}.m3u8"
+                    append_to_playlist(
+                        genre_pl,
+                        path.parent / audio_file,
+                        enriched.get("title") or (ref_doc.get("source") or {}).get("title"),
+                        enriched.get("artist") or (ref_doc.get("source") or {}).get("artist"),
+                        float(cap.get("duration_s") or -1),
+                    )
+            except Exception:
+                log.debug("error actualizando playlist por género", exc_info=True)
 
         log.info(
             "enriquecido (%s) %s → %s — %s",

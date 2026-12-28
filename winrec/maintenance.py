@@ -20,6 +20,7 @@ def run_maintenance(
     organize: bool = False,
     separate_incomplete: bool = False,
     download_artwork: bool = True,
+    download_lyrics: bool = True,
     itunes_min_interval_s: float = 3.1,
     deezer_min_interval_s: float = 0.4,
     musicbrainz_min_interval_s: float = 1.1,
@@ -58,9 +59,11 @@ def run_maintenance(
             deezer_min_interval_s=deezer_min_interval_s,
             musicbrainz_min_interval_s=musicbrainz_min_interval_s,
             download_artwork=download_artwork,
+            download_lyrics=download_lyrics,
             embed_tags_enabled=False,
             organize_library=False,
             separate_incomplete=False,
+            generate_playlists=False,
             start_worker=False,
         )
 
@@ -82,18 +85,24 @@ def run_maintenance(
             if on_progress is not None:
                 on_progress(idx, total, f"{artist} — {title}".strip(" —") or jp.name)
 
-            # 1) Re-enriquecer si falta enriched o falta carátula
+            # 1) Re-enriquecer si falta enriched, carátula o letra
             need_enrich = enr is None or (
                 download_artwork
                 and (not enr.get("artwork_file") or not (jp.parent / enr["artwork_file"]).exists())
             )
+            lyrics_text = None
             if enricher is not None and need_enrich and (title or artist):
                 res = enricher.lookup_sync(title, artist, seg_id, target_dir=jp.parent)
                 if res is not None:
+                    lyrics_text = res.pop("_lyrics_text", None)
                     doc["enriched"] = res
                     enr = res
                     changed = True
                     stats["enriched"] += 1
+            elif lyrics_text is None and enr and enr.get("lyrics_file"):
+                lrc_p = jp.parent / enr["lyrics_file"]
+                if lrc_p.exists():
+                    lyrics_text = lrc_p.read_text(encoding="utf-8")
 
             # 2) Re-evaluar completitud si tenemos duración esperada
             expected = cap.get("expected_duration_s") or (enr or {}).get("duration_s")
@@ -147,6 +156,7 @@ def run_maintenance(
                         "album": (enr or {}).get("album") or src.get("album"),
                         "year": (enr or {}).get("year"),
                         "genre": (enr or {}).get("genre"),
+                        "lyrics": lyrics_text,
                     }
                     art_name = (enr or {}).get("artwork_file")
                     art_path = jp.parent / art_name if art_name else None

@@ -9,8 +9,10 @@ from pathlib import Path
 
 from .capture import list_loopback_devices
 from .config import default_config
+from .library import export_clean_music
 from .maintenance import run_maintenance
 from .session import RecorderSession
+from .settings import load_settings
 from .smtc import SmtcListener
 from .util import setup_logging
 
@@ -48,6 +50,9 @@ def main():
     ap.add_argument("--no-skip-ads", action="store_true", help="no filtra anuncios de Spotify")
     ap.add_argument("--no-enrich", action="store_true", help="desactiva enriquecimiento iTunes/Deezer/MusicBrainz")
     ap.add_argument("--no-artwork", action="store_true", help="no descarga la carátula local")
+    ap.add_argument("--no-lyrics", action="store_true", help="no descarga ni incrusta letras (LRCLIB)")
+    ap.add_argument("--prebuffer", type=float, default=None, help="segundos de pre-buffer circular (default 1.2)")
+    ap.add_argument("--no-playlists", action="store_true", help="no genera playlists .m3u8 automáticas")
     ap.add_argument("--no-tags", action="store_true", help="no incrusta etiquetas ni portada en el archivo")
     ap.add_argument("--no-replaygain", action="store_true", help="no calcula ni escribe etiquetas ReplayGain")
     ap.add_argument("--no-trim", action="store_true", help="no recorta silencios al cerrar el segmento")
@@ -67,6 +72,11 @@ def main():
         default=None,
         help="usado con --fix: convierte grabaciones existentes a este formato",
     )
+    ap.add_argument(
+        "--export",
+        default=None,
+        help="exporta solo música limpia (.opus/.flac/.mp3 + .lrc + Todas.m3u8) a la carpeta indicada",
+    )
     args = ap.parse_args()
 
     setup_logging(args.verbose)
@@ -81,27 +91,63 @@ def main():
             print(f"[{d['index']}] {d['name']} ({d['samplerate']} Hz, {d['channels']} ch){tag}")
         return
 
-    cfg = default_config()
+    cfg = load_settings(default_config())
     if args.out:
         cfg.out_dir = Path(args.out)
     cfg.mode = args.mode
-    cfg.audio_format = args.format
-    cfg.device = args.device
-    cfg.app_filter = args.app
-    cfg.isolate_app = not args.no_isolate_app
-    cfg.dedupe = args.dedupe
-    cfg.skip_ads = not args.no_skip_ads
-    cfg.enrich = not args.no_enrich
-    cfg.download_artwork = not args.no_artwork
-    cfg.embed_tags = not args.no_tags
-    cfg.replaygain = not args.no_replaygain
-    cfg.trim_silence = not args.no_trim
-    cfg.silence_threshold_db = args.silence_db
-    cfg.split_on_seek = not args.no_split_on_seek
-    cfg.separate_incomplete = not args.no_separate_incomplete
-    cfg.organize_library = args.library
-    cfg.start_in_tray = args.tray
+    if args.format != "opus" or "--format" in sys.argv:
+        cfg.audio_format = args.format
+    if args.device is not None:
+        cfg.device = args.device
+    if args.app is not None:
+        cfg.app_filter = args.app
+    if args.no_isolate_app:
+        cfg.isolate_app = False
+    if args.dedupe != "smart" or "--dedupe" in sys.argv:
+        cfg.dedupe = args.dedupe
+    if args.no_skip_ads:
+        cfg.skip_ads = False
+    if args.no_enrich:
+        cfg.enrich = False
+    if args.no_artwork:
+        cfg.download_artwork = False
+    if args.no_lyrics:
+        cfg.download_lyrics = False
+    if args.prebuffer is not None:
+        cfg.prebuffer_s = max(0.0, args.prebuffer)
+    if args.no_playlists:
+        cfg.generate_playlists = False
+    if args.no_tags:
+        cfg.embed_tags = False
+    if args.no_replaygain:
+        cfg.replaygain = False
+    if args.no_trim:
+        cfg.trim_silence = False
+    if args.silence_db != -45.0 or "--silence-db" in sys.argv:
+        cfg.silence_threshold_db = args.silence_db
+    if args.no_split_on_seek:
+        cfg.split_on_seek = False
+    if args.no_separate_incomplete:
+        cfg.separate_incomplete = False
+    if args.library:
+        cfg.organize_library = True
+    if args.tray:
+        cfg.start_in_tray = True
     cfg.itunes_min_interval_s = args.itunes_interval
+
+    if args.export:
+        stats = export_clean_music(
+            cfg.out_dir,
+            Path(args.export),
+            include_incomplete=False,
+            include_lrc=True,
+            organize=True,
+        )
+        print(
+            f"Exportación lista en {args.export}: {stats['copied']} copiadas | "
+            f"{stats['skipped']} omitidas | {stats['lrc_copied']} letras | {stats['errors']} errores"
+        )
+        return
 
     if args.fix:
         stats = run_maintenance(
@@ -113,6 +159,7 @@ def main():
             organize=cfg.organize_library,
             separate_incomplete=cfg.separate_incomplete,
             download_artwork=cfg.download_artwork,
+            download_lyrics=cfg.download_lyrics,
             itunes_min_interval_s=cfg.itunes_min_interval_s,
             deezer_min_interval_s=cfg.deezer_min_interval_s,
             musicbrainz_min_interval_s=cfg.musicbrainz_min_interval_s,

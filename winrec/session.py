@@ -129,9 +129,11 @@ class RecorderSession:
                 deezer_min_interval_s=self.cfg.deezer_min_interval_s,
                 musicbrainz_min_interval_s=self.cfg.musicbrainz_min_interval_s,
                 download_artwork=self.cfg.download_artwork,
+                download_lyrics=self.cfg.download_lyrics,
                 embed_tags_enabled=self.cfg.embed_tags,
                 organize_library=self.cfg.organize_library,
                 separate_incomplete=self.cfg.separate_incomplete,
+                generate_playlists=self.cfg.generate_playlists,
                 on_enriched=self._on_enriched,
             )
             if self.cfg.enrich
@@ -168,6 +170,8 @@ class RecorderSession:
             dedupe_mode=self.cfg.dedupe,
             separate_incomplete=self.cfg.separate_incomplete,
             organize_library=self.cfg.organize_library,
+            prebuffer_s=self.cfg.prebuffer_s,
+            generate_playlists=self.cfg.generate_playlists,
         )
         capture_holder["writer"] = self._writer
 

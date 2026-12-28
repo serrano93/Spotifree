@@ -3,8 +3,9 @@
 Captura el audio de una aplicación concreta (WASAPI Process Loopback en Windows 10/11,
 con reenganche automático si la app se reinicia, sin sonidos del sistema y sin VB-Cable)
 o de un endpoint de reproducción completo. Guarda cada pista en **Opus** (`~190 kbps`),
-FLAC o MP3 con etiquetas y carátula incrustadas (`mutagen`), ReplayGain, sidecar JSON,
-filtro de anuncios, deduplicación inteligente y separación de pistas incompletas.
+FLAC o MP3 con etiquetas, carátula y letras incrustadas (`mutagen`), ReplayGain,
+pre-buffer circular contra la latencia de SMTC, filtro de anuncios, deduplicación
+inteligente, pestaña de biblioteca, playlists `.m3u8` y exportación limpia.
 
 > El paquete interno sigue llamándose `winrec` por compatibilidad; puedes usar tanto `spotifree` / `spotifree-ui` como `winrec` / `winrec-ui`.
 
@@ -39,7 +40,10 @@ spotifree --app Spotify --format opus --out .\captures
 spotifree --app Spotify --format flac --out .\captures   # sin pérdida
 spotifree --app Spotify --format mp3  --out .\captures
 
-# Mantenimiento por lotes (re-enriquece, incrusta tags/ReplayGain y opcionalmente convierte/ordena)
+# Exportar solo música limpia (.opus/.flac/.mp3 + .lrc + Todas.m3u8, sin .json/.jpg/incompletas)
+spotifree --export D:\Musica
+
+# Mantenimiento por lotes (re-enriquece, letras, incrusta tags/ReplayGain y convierte/ordena)
 spotifree --fix --out .\captures
 spotifree --fix --convert opus --library --out .\captures
 
@@ -47,45 +51,33 @@ spotifree --fix --convert opus --library --out .\captures
 spotifree --probe --app Spotify
 
 # Opciones avanzadas
-winrec --dedupe smart             # smart (reemplaza si mejora) | skip | off
-winrec --no-skip-ads              # no omitir anuncios de Spotify
-winrec --no-tags                  # no incrustar etiquetas/portada dentro del audio
-winrec --no-replaygain            # no calcular ni escribir ReplayGain
-winrec --no-separate-incomplete   # no mover pistas incompletas a incompletas/
-winrec --no-trim                  # no recortar silencios
-winrec --silence-db -40           # umbral de silencio en dBFS
-winrec --no-artwork               # no descargar carátula local
-winrec --no-split-on-seek         # no cortar la pista en seek (solo anotarlo)
-winrec --no-enrich                # sin enriquecimiento online
-winrec --list-devices             # listar endpoints loopback WASAPI
-winrec --no-isolate-app --device "CABLE Input" --app Spotify
-winrec -v                         # verbose
+spotifree --dedupe smart             # smart (reemplaza si mejora) | skip | off
+spotifree --prebuffer 1.2            # segundos de pre-buffer circular (0 para desactivar)
+spotifree --no-lyrics                # no descargar letras (LRCLIB)
+spotifree --no-playlists             # no generar playlists .m3u8 automáticas
+spotifree --no-skip-ads              # no omitir anuncios de Spotify
+spotifree --no-tags                  # no incrustar etiquetas/portada/letras en el audio
+spotifree --no-replaygain            # no calcular ni escribir ReplayGain
+spotifree --no-separate-incomplete   # no mover pistas incompletas a incompletas/
+spotifree --no-trim                  # no recortar silencios
+spotifree --silence-db -40           # umbral de silencio en dBFS
+spotifree --no-artwork               # no descargar carátula local
+spotifree --no-split-on-seek         # no cortar la pista en seek (solo anotarlo)
+spotifree --no-enrich                # sin enriquecimiento online
+spotifree --list-devices             # listar endpoints loopback WASAPI
+spotifree --no-isolate-app --device "CABLE Input" --app Spotify
+spotifree -v                         # verbose
 ```
 
-## Qué incluye v0.4
+## Qué incluye v0.5
 
-1. **Etiquetas y carátula incrustadas** (`mutagen`): título, artista, álbum, año, género y portada embebida en `.opus`, `.flac` y `.mp3`.
-2. **Deduplicación inteligente** (`--dedupe smart|skip|off`): evita repetir canciones en modo aleatorio; sustituye una versión antigua solo si la nueva es más completa/larga.
-3. **Filtro de anuncios**: detecta anuncios de Spotify en SMTC y corta la grabación hasta la siguiente canción.
-4. **Reenganche automático**: si Spotify no está abierto aún o se cierra y vuelve a abrir, el watchdog se vuelve a enganchar al nuevo PID.
-5. **Pistas completas vs incompletas**: compara la duración grabada con la esperada (SMTC `timeline.end_time` / catálogo) y separa las incompletas en `incompletas/`.
-6. **Modo Biblioteca** (`--library`): guarda en `Artista/Álbum/Título.<ext>`.
-7. **ReplayGain**: mide pico y nivel RMS activo en streaming y escribe `R128_TRACK_GAIN` (Opus) + `REPLAYGAIN_TRACK_GAIN`/`PEAK` sin recomprimir.
-8. **Bandeja del sistema** (`pystray`): icono junto al reloj con color según estado (gris detenido, salvia en pausa, terracota grabando).
-9. **Mantenimiento por lotes** (`--fix` y botón «Repasar biblioteca»): re-enriquece sidecars, incrusta tags/ReplayGain, organiza carpetas y convierte `.flac` antiguos a `.opus`.
-
-## Salida
-
-```
-captures/
-  2026-12-28T18-32-11_Artista_Titulo.opus   # tags + portada + ReplayGain incrustados
-  2026-12-28T18-32-11_Artista_Titulo.json
-  2026-12-28T18-32-11_Artista_Titulo.jpg
-  incompletas/                              # pistas cortadas o empezadas a mitad
-```
-
-*(Con `--library`, las completas se guardan como `captures/Artista/Álbum/Título.opus`.)*
+- **Preferencias persistentes + inicio con Windows** (`%APPDATA%\Spotifree\settings.json`): recuerda todos tus ajustes, permite grabar automáticamente al abrir y arrancar minimizado en la bandeja al iniciar sesión.
+- **Pre-buffer circular (~1,2 s)**: recupera el primer instante de cada canción cuando Windows SMTC avisa con retraso, buscando el silencio de transición para no duplicar audio de la pista anterior.
+- **Letras sincronizadas (`.lrc` + `LYRICS`/`USLT`)**: descarga automática desde [LRCLIB](https://lrclib.net) (pública y sin clave).
+- **Carátula en vivo + pestaña «Biblioteca»**: portada real en *Reproduciendo ahora*, buscador instantáneo, filtro (`Todas` / `Completas` / `Incompletas`), reproducir, abrir en el Explorador y borrar sin salir de Spotifree.
+- **Playlists `.m3u8` + exportación limpia**: genera playlists diarias y por género en `captures/playlists/` y permite exportar solo música lista para USB/móvil en un clic (`--export` o botón *«Exportar solo música…»*).
+- **Base v0.4**: etiquetas y portada embebidas (`mutagen`), ReplayGain (`R128_TRACK_GAIN`), deduplicación inteligente, filtro de anuncios, watchdog de reenganche automático, separación de incompletas, modo `Artista/Álbum/`, bandeja del sistema (`pystray`) y mantenimiento `--fix`.
 
 ## Enriquecimiento
 
-Cadena automática sin claves: **iTunes Search (`600x600bb`) → Deezer Search (año, género, duración y portada HD) → MusicBrainz + Cover Art Archive**.
+Cadena automática sin claves: **iTunes Search (`600x600bb`) → Deezer Search (año, género, duración y portada HD) → MusicBrainz + Cover Art Archive** + letras vía **LRCLIB**.

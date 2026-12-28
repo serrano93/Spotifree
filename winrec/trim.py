@@ -169,6 +169,61 @@ def export_audio(
     }
 
 
+def slice_prebuffer(
+    pcm_bytes: bytes,
+    samplerate: int,
+    channels: int,
+    from_idle: bool,
+    max_s: float = 1.2,
+    threshold_db: float = -42.0,
+) -> bytes:
+    """Extrae la cola útil del ring-buffer previo para compensar la latencia de SMTC.
+
+    - Si ``from_idle`` es ``True`` (veníamos de pausa): devuelve hasta ``max_s`` segundos completos.
+    - Si ``from_idle`` es ``False`` (cambio directo Pista A → Pista B): busca un valle de silencio
+      de al menos 30 ms hacia atrás; si existe, devuelve solo lo que va después del valle para
+      rescatar el arranque de la Pista B sin duplicar el final de la Pista A. Si no hay valle
+      (transición gapless), devuelve ``b""``.
+    """
+    if not pcm_bytes or samplerate <= 0 or channels <= 0 or max_s <= 0:
+        return b""
+    frame_bytes = channels * 4  # float32 interleaved
+    usable = (len(pcm_bytes) // frame_bytes) * frame_bytes
+    if usable <= 0:
+        return b""
+    arr = np.frombuffer(pcm_bytes[:usable], dtype=np.float32).reshape(-1, channels)
+    max_frames = int(samplerate * max_s)
+    if arr.shape[0] > max_frames:
+        arr = arr[-max_frames:]
+
+    if from_idle:
+        return arr.tobytes()
+
+    win = max(1, int(samplerate * 0.01))  # 10 ms
+    n_wins = arr.shape[0] // win
+    if n_wins < 3:
+        return b""
+    threshold = 10.0 ** (threshold_db / 20.0)
+    tail = arr[-n_wins * win :].reshape(n_wins, win, channels)
+    peaks = np.max(np.abs(tail), axis=(1, 2))
+    silent = peaks < threshold
+
+    # buscar desde atrás el último tramo de >= 3 ventanas (30 ms) en silencio
+    run = 0
+    for i in range(n_wins - 1, -1, -1):
+        if silent[i]:
+            run += 1
+            if run >= 3:
+                cut_win = i + run  # primer bloque justo después del valle silencioso
+                if cut_win >= n_wins:
+                    return b""
+                cut_frame = cut_win * win
+                return tail[cut_win:].reshape(-1, channels).tobytes()
+        else:
+            run = 0
+    return b""
+
+
 def measure_replaygain(
     src_path: Path,
     start_frame: int = 0,

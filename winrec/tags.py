@@ -3,7 +3,7 @@ import logging
 from pathlib import Path
 
 from mutagen.flac import FLAC, Picture
-from mutagen.id3 import APIC, ID3, TALB, TCON, TDRC, TIT2, TPE1, TXXX
+from mutagen.id3 import APIC, ID3, TALB, TCON, TDRC, TIT2, TPE1, TXXX, USLT
 from mutagen.mp3 import MP3
 from mutagen.oggopus import OggOpus
 
@@ -44,6 +44,7 @@ def embed_tags(
     year = metadata.get("year")
     year_str = str(year).strip() if year is not None and str(year).strip() else None
     genre = (metadata.get("genre") or "").strip() or None
+    lyrics = (metadata.get("lyrics") or "").strip() or None
 
     art_ok = artwork_path is not None and Path(artwork_path).exists()
     art_path = Path(artwork_path) if art_ok else None
@@ -64,6 +65,8 @@ def embed_tags(
                 audio["DATE"] = [year_str]
             if genre:
                 audio["GENRE"] = [genre]
+            if lyrics:
+                audio["LYRICS"] = [lyrics]
             if rg_gain is not None:
                 # RFC 7845: R128_TRACK_GAIN en Q7.8 relativo a -23 LUFS (-18 dB ReplayGain => -5 dB)
                 q78 = int(round((float(rg_gain) - 5.0) * 256.0))
@@ -89,6 +92,8 @@ def embed_tags(
                 audio["DATE"] = [year_str]
             if genre:
                 audio["GENRE"] = [genre]
+            if lyrics:
+                audio["LYRICS"] = [lyrics]
             if rg_gain is not None:
                 audio["REPLAYGAIN_TRACK_GAIN"] = [f"{float(rg_gain):+.2f} dB"]
             if rg_peak is not None:
@@ -115,6 +120,9 @@ def embed_tags(
                 tags.setall("TDRC", [TDRC(encoding=3, text=[year_str])])
             if genre:
                 tags.setall("TCON", [TCON(encoding=3, text=[genre])])
+            if lyrics:
+                tags.delall("USLT")
+                tags.add(USLT(encoding=3, lang="und", desc="", text=lyrics))
             if rg_gain is not None:
                 tags.delall("TXXX:REPLAYGAIN_TRACK_GAIN")
                 tags.add(TXXX(encoding=3, desc="REPLAYGAIN_TRACK_GAIN", text=[f"{float(rg_gain):+.2f} dB"]))
@@ -150,6 +158,7 @@ def read_tags(audio_path: Path) -> dict:
             "replaygain_track_gain": (audio.get("REPLAYGAIN_TRACK_GAIN") or [None])[0],
             "r128_track_gain": (audio.get("R128_TRACK_GAIN") or [None])[0],
             "has_artwork": bool(audio.get("METADATA_BLOCK_PICTURE")),
+            "has_lyrics": bool(audio.get("LYRICS")),
         }
     if ext == ".flac":
         audio = FLAC(str(audio_path))
@@ -161,6 +170,7 @@ def read_tags(audio_path: Path) -> dict:
             "genre": (audio.get("GENRE") or [None])[0],
             "replaygain_track_gain": (audio.get("REPLAYGAIN_TRACK_GAIN") or [None])[0],
             "has_artwork": bool(audio.pictures),
+            "has_lyrics": bool(audio.get("LYRICS")),
         }
     if ext == ".mp3":
         audio = MP3(str(audio_path), ID3=ID3)
@@ -179,5 +189,6 @@ def read_tags(audio_path: Path) -> dict:
             "genre": _first("TCON"),
             "replaygain_track_gain": str(rg.text[0]) if rg and rg.text else None,
             "has_artwork": any(k.startswith("APIC") for k in tags.keys()),
+            "has_lyrics": any(k.startswith("USLT") for k in tags.keys()),
         }
     return {}

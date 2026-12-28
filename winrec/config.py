@@ -10,8 +10,13 @@ class Config:
     audio_format: str = "opus"      # "opus" (~190 kbps) | "flac" | "mp3"
     enrich: bool = True
     download_artwork: bool = True
+    download_lyrics: bool = True
     embed_tags: bool = True
     replaygain: bool = True
+    generate_playlists: bool = True
+    prebuffer_s: float = 1.2        # buffer circular contra latencia de SMTC
+    auto_start_recording: bool = False
+    start_with_windows: bool = False
     dedupe: str = "smart"           # "smart" | "skip" | "off"
     skip_ads: bool = True
     separate_incomplete: bool = True

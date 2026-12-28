@@ -1,14 +1,18 @@
+import collections
 import json
 import logging
 import os
 import queue
 import threading
+import time
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 
 from .library import (
+    append_to_playlist,
     decide_duplicate,
     evaluate_completeness,
     find_existing_track,
@@ -17,7 +21,7 @@ from .library import (
 )
 from .segmenter import Segment
 from .tags import embed_tags
-from .trim import FORMAT_SPECS, export_audio, find_silence_bounds, measure_replaygain
+from .trim import FORMAT_SPECS, export_audio, find_silence_bounds, measure_replaygain, slice_prebuffer
 
 log = logging.getLogger("winrec.writer")
 
@@ -46,6 +50,8 @@ class SegmentWriter:
         dedupe_mode: str = "smart",
         separate_incomplete: bool = True,
         organize_library: bool = False,
+        prebuffer_s: float = 1.2,
+        generate_playlists: bool = True,
     ):
         fmt = audio_format.lower()
         if fmt not in FORMAT_SPECS:
@@ -67,6 +73,12 @@ class SegmentWriter:
         self._dedupe_mode = (dedupe_mode or "off").lower()
         self._separate_incomplete = separate_incomplete
         self._organize_library = organize_library
+        self._prebuffer_s = max(0.0, float(prebuffer_s))
+        self._generate_playlists = generate_playlists
+        self._ring: collections.deque[bytes] = collections.deque()
+        self._ring_bytes = 0
+        self._ring_max_bytes = int(self._rate * self._channels * 4 * self._prebuffer_s)
+        self._last_close_mono = 0.0
         self._q: queue.Queue = queue.Queue()
         self._lock = threading.Lock()
         self._file = None
@@ -103,16 +115,26 @@ class SegmentWriter:
                     self._path = None
                 return
             if isinstance(item, tuple) and item[0] == "open":
+                was_recording = self._file is not None
                 self._close_active()  # por seguridad
+                if was_recording:
+                    self._last_close_mono = time.monotonic()
                 self._do_open(item[1])
                 continue
             if isinstance(item, tuple) and item[0] == "close":
                 seg = item[1]
                 self._close_active()
+                self._last_close_mono = time.monotonic()
                 self._finalize_segment(seg)
                 continue
             # frames
             data, _n = item
+            if self._ring_max_bytes > 0 and data:
+                self._ring.append(data)
+                self._ring_bytes += len(data)
+                while self._ring_bytes > self._ring_max_bytes and len(self._ring) > 1:
+                    old = self._ring.popleft()
+                    self._ring_bytes -= len(old)
             with self._lock:
                 if self._file is not None:
                     arr = np.frombuffer(data, dtype=np.float32)
@@ -137,6 +159,18 @@ class SegmentWriter:
             )
             self._seg = seg
             self._path = path
+            if self._prebuffer_s > 0 and self._ring:
+                from_idle = (time.monotonic() - self._last_close_mono) > 0.5
+                lead = slice_prebuffer(
+                    b"".join(self._ring),
+                    self._rate,
+                    self._channels,
+                    from_idle=from_idle,
+                    max_s=self._prebuffer_s,
+                )
+                if lead:
+                    lead_arr = np.frombuffer(lead, dtype=np.float32).reshape(-1, self._channels)
+                    self._file.write(lead_arr)
         except Exception:
             log.exception("no se pudo abrir temporal %s", path)
             self._file = None
@@ -315,6 +349,14 @@ class SegmentWriter:
             seg.audio_path = json_path.parent / doc["file"]
         except Exception:
             seg.audio_path = final_path
+
+        if self._generate_playlists and complete is not False and seg.audio_path is not None:
+            try:
+                day_pl = self._out_dir / "playlists" / f"{datetime.now().strftime('%Y-%m-%d')}.m3u8"
+                src = seg.source or {}
+                append_to_playlist(day_pl, seg.audio_path, src.get("title"), src.get("artist"), final_dur)
+            except Exception:
+                log.debug("error actualizando playlist diaria", exc_info=True)
 
         if self._on_sidecar_written is not None:
             try:
