@@ -284,6 +284,7 @@ class SpotifreeController:
             on_segment_close=self._on_seg_close,
             on_segment_saved=self._on_seg_saved,
             on_segment_discarded=self._on_seg_discarded,
+            on_segment_error=self._on_seg_error,
             on_enriched=self._on_enriched,
             on_level=lambda peak: self.broadcast("level", {"peak": round(float(peak), 4)}),
             on_capture_status=self._on_capture_status,
@@ -434,6 +435,20 @@ class SpotifreeController:
         self.broadcast("segment_discarded", {"id": seg.id, "reason": reason})
         if self.is_running:
             self._set_state("waiting", "Spotifree — En pausa")
+
+    def _on_seg_error(self, seg, message: str):
+        with self._lock:
+            if self._active_seg_id == seg.id:
+                self._active_seg_id = None
+                self._active_started_at = None
+            entry = self._session_by_id.get(seg.id)
+            title = (seg.source or {}).get("title") or seg.id
+            if entry is not None:
+                entry["status"] = "error"
+                entry["error"] = message
+                title = entry.get("title") or title
+        self.broadcast("segment_error", {"id": seg.id, "error": message})
+        self.broadcast("error", {"message": f"Error guardando «{title}»: {message}"})
 
     def _on_enriched(self, seg_id: str, enriched: dict):
         base = Path(self.cfg.out_dir)

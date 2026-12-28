@@ -28,6 +28,7 @@ class RecorderSession:
         on_segment_close=None,
         on_segment_saved=None,
         on_segment_discarded=None,
+        on_segment_error=None,
         on_enriched=None,
         on_level=None,
         on_capture_status=None,
@@ -38,6 +39,7 @@ class RecorderSession:
         self._on_segment_close = on_segment_close
         self._on_segment_saved = on_segment_saved
         self._on_segment_discarded = on_segment_discarded
+        self._on_segment_error = on_segment_error
         self._on_enriched = on_enriched
         self._on_level = on_level
         self._on_capture_status = on_capture_status
@@ -165,6 +167,7 @@ class RecorderSession:
             silence_threshold_db=self.cfg.silence_threshold_db,
             min_segment_s=self.cfg.min_segment_s,
             on_segment_discarded=self._on_segment_discarded,
+            on_segment_error=self._on_segment_error,
             embed_tags_enabled=self.cfg.embed_tags,
             replaygain_enabled=self.cfg.replaygain,
             dedupe_mode=self.cfg.dedupe,

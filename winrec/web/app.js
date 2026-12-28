@@ -197,6 +197,7 @@
     if (status === "complete" || complete === true) return `<span class="badge ok">✓ Completa</span>`;
     if (status === "saved") return `<span class="badge ok">Guardada</span>`;
     if (status === "ad") return `<span class="badge warn">Anuncio</span>`;
+    if (status === "error") return `<span class="badge err">Error</span>`;
     if (status) return `<span class="badge">${esc(status)}</span>`;
     return "";
   }
@@ -1159,6 +1160,15 @@
         toast("Duplicado omitido (ya existe completa)");
       } else {
         state.sessionTracks = state.sessionTracks.filter((x) => x.id !== d.id);
+      }
+      renderSessionList();
+    });
+    es.addEventListener("segment_error", (e) => {
+      const d = JSON.parse(e.data);
+      const found = state.sessionTracks.find((x) => x.id === d.id);
+      if (found) {
+        found.status = "error";
+        found.error = d.error || "Error";
       }
       renderSessionList();
     });

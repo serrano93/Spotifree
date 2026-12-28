@@ -382,6 +382,7 @@ button { font-family: inherit; cursor: pointer; }
 .badge.ok { background: var(--green-soft); color: #7aeaa0; }
 .badge.rec { background: rgba(229, 72, 77, 0.16); color: #ff9a9d; }
 .badge.warn { background: rgba(229, 169, 59, 0.14); color: #f4c977; }
+.badge.err { background: rgba(229, 72, 77, 0.18); color: #ff9a9d; }
 
 .empty-state {
   padding: 36px 20px;

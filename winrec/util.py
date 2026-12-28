@@ -1,16 +1,43 @@
 import logging
+import os
 import re
 import sys
 from datetime import datetime, timezone
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+
+def log_file_path() -> Path:
+    appdata = os.environ.get("APPDATA")
+    base = Path(appdata) / "Spotifree" if appdata else Path.home() / ".spotifree"
+    return base / "spotifree.log"
 
 
 def setup_logging(verbose: bool = False):
     level = logging.DEBUG if verbose else logging.INFO
-    logging.basicConfig(
-        level=level,
-        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-        stream=sys.stderr,
-    )
+    fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+    root = logging.getLogger()
+    root.setLevel(level)
+
+    # Evitar duplicar handlers si setup_logging se llama más de una vez
+    if getattr(root, "_spotifree_configured", False):
+        return
+
+    if sys.stderr is not None:
+        sh = logging.StreamHandler(sys.stderr)
+        sh.setFormatter(fmt)
+        root.addHandler(sh)
+
+    try:
+        lp = log_file_path()
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        fh = RotatingFileHandler(str(lp), maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+        fh.setFormatter(fmt)
+        root.addHandler(fh)
+    except OSError:
+        pass
+
+    root._spotifree_configured = True
 
 
 _log_bad = re.compile(r"[^\w\-.]+", re.UNICODE)

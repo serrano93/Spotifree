@@ -1,4 +1,5 @@
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import os
@@ -45,6 +46,7 @@ class SegmentWriter:
         silence_threshold_db: float = -45.0,
         min_segment_s: float = 0.5,
         on_segment_discarded=None,
+        on_segment_error=None,
         embed_tags_enabled: bool = True,
         replaygain_enabled: bool = True,
         dedupe_mode: str = "smart",
@@ -65,6 +67,7 @@ class SegmentWriter:
         self._format = fmt
         self._on_sidecar_written = on_sidecar_written
         self._on_segment_discarded = on_segment_discarded
+        self._on_segment_error = on_segment_error
         self._trim_enabled = trim_silence_enabled
         self._silence_db = silence_threshold_db
         self._min_segment_s = min_segment_s
@@ -84,6 +87,7 @@ class SegmentWriter:
         self._file = None
         self._seg: Segment | None = None
         self._path: Path | None = None
+        self._finalizer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="finalize")
         self._thread = threading.Thread(target=self._run, name="writer", daemon=True)
         self._thread.start()
 
@@ -99,48 +103,63 @@ class SegmentWriter:
 
     def stop(self):
         self._q.put(("stop", None))
-        self._thread.join(timeout=15)
+        self._thread.join(timeout=10)
+        self._finalizer.shutdown(wait=True)
 
     # --- bucle interno ---------------------------------------------------
     def _run(self):
+        frame_bytes = self._channels * 4
         while True:
             item = self._q.get()
-            if isinstance(item, tuple) and item[0] == "stop":
-                self._close_active()
-                if self._path is not None and self._path.exists():
-                    try:
-                        self._path.unlink()
-                    except OSError:
-                        pass
-                    self._path = None
-                return
-            if isinstance(item, tuple) and item[0] == "open":
-                was_recording = self._file is not None
-                self._close_active()  # por seguridad
-                if was_recording:
+            try:
+                if isinstance(item, tuple) and item[0] == "stop":
+                    self._close_active()
+                    if self._path is not None and self._path.exists():
+                        try:
+                            self._path.unlink()
+                        except OSError:
+                            pass
+                        self._path = None
+                    return
+                if isinstance(item, tuple) and item[0] == "open":
+                    was_recording = self._file is not None
+                    self._close_active()  # por seguridad
+                    if was_recording:
+                        self._last_close_mono = time.monotonic()
+                    self._do_open(item[1])
+                    continue
+                if isinstance(item, tuple) and item[0] == "close":
+                    seg = item[1]
+                    self._close_active()
                     self._last_close_mono = time.monotonic()
-                self._do_open(item[1])
-                continue
-            if isinstance(item, tuple) and item[0] == "close":
-                seg = item[1]
-                self._close_active()
-                self._last_close_mono = time.monotonic()
-                self._finalize_segment(seg)
-                continue
-            # frames
-            data, _n = item
-            if self._ring_max_bytes > 0 and data:
-                self._ring.append(data)
-                self._ring_bytes += len(data)
-                while self._ring_bytes > self._ring_max_bytes and len(self._ring) > 1:
-                    old = self._ring.popleft()
-                    self._ring_bytes -= len(old)
-            with self._lock:
-                if self._file is not None:
-                    arr = np.frombuffer(data, dtype=np.float32)
-                    if arr.size:
-                        arr = arr.reshape(-1, self._channels)
-                        self._file.write(arr)
+                    self._path = None
+                    self._finalizer.submit(self._finalize_segment_safe, seg)
+                    continue
+                # frames PCM float32 interleaved
+                data, _n = item
+                if not data:
+                    continue
+                usable = (len(data) // frame_bytes) * frame_bytes
+                if usable <= 0:
+                    continue
+                aligned = data[:usable] if usable != len(data) else data
+                if self._ring_max_bytes > 0:
+                    self._ring.append(aligned)
+                    self._ring_bytes += len(aligned)
+                    while self._ring_bytes > self._ring_max_bytes and len(self._ring) > 1:
+                        old = self._ring.popleft()
+                        self._ring_bytes -= len(old)
+                with self._lock:
+                    if self._file is not None:
+                        arr = np.frombuffer(aligned, dtype=np.float32)
+                        if arr.size:
+                            arr = arr.reshape(-1, self._channels)
+                            try:
+                                self._file.write(arr)
+                            except Exception:
+                                log.exception("error escribiendo frames en %s", self._path)
+            except Exception:
+                log.exception("error en hilo writer (se continúa ejecutando)")
 
     def _capture_path(self, seg: Segment) -> Path:
         return self._tmp_dir / f"{seg.id}.capture.flac"
@@ -213,6 +232,14 @@ class SegmentWriter:
         except Exception:
             log.exception("error en on_segment_discarded para %s", seg.id)
 
+    def _emit_error(self, seg: Segment, message: str):
+        if self._on_segment_error is None:
+            return
+        try:
+            self._on_segment_error(seg, message)
+        except Exception:
+            log.exception("error en on_segment_error para %s", seg.id)
+
     def _cleanup_temp(self, path: Path):
         if path.exists():
             try:
@@ -220,9 +247,15 @@ class SegmentWriter:
             except OSError:
                 log.debug("no se pudo borrar temporal %s", path, exc_info=True)
 
+    def _finalize_segment_safe(self, seg: Segment):
+        try:
+            self._finalize_segment(seg)
+        except Exception as exc:
+            log.exception("error finalizando segmento %s", seg.id)
+            self._emit_error(seg, str(exc))
+
     def _finalize_segment(self, seg: Segment):
         capture_path = self._capture_path(seg)
-        self._path = None
         valid_duration = self._inspect_flac_duration(capture_path)
         if valid_duration is None or valid_duration < self._min_segment_s:
             self._cleanup_temp(capture_path)
@@ -312,8 +345,9 @@ class SegmentWriter:
                         export_info["duration_s"],
                         export_info["bitrate_kbps"],
                     )
-        except Exception:
+        except Exception as exc:
             log.exception("error exportando %s a %s", seg.id, self._format)
+            self._emit_error(seg, f"Error exportando a {self._format}: {exc}")
             return
 
         if existing_to_replace is not None:
