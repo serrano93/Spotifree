@@ -658,12 +658,15 @@ def _make_handler(ctrl: SpotifreeController):
 
         def _send_json(self, payload: dict | list, status: int = 200):
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                return
 
         def _read_json(self) -> dict:
             length = int(self.headers.get("Content-Length") or "0")
@@ -677,12 +680,15 @@ def _make_handler(ctrl: SpotifreeController):
                 self.send_error(404)
                 return
             data = file_path.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", _guess_mime(file_path))
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-cache")
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", _guess_mime(file_path))
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                return
 
         def _send_media(self, file_path: Path):
             size = file_path.stat().st_size
@@ -701,36 +707,42 @@ def _make_handler(ctrl: SpotifreeController):
                         return
                     end = min(end, size - 1)
                     length = end - start + 1
-                    self.send_response(206)
-                    self.send_header("Content-Type", mime)
-                    self.send_header("Accept-Ranges", "bytes")
-                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-                    self.send_header("Content-Length", str(length))
-                    self.send_header("Cache-Control", "no-cache")
-                    self.end_headers()
-                    with open(file_path, "rb") as f:
-                        f.seek(start)
-                        rem = length
-                        while rem > 0:
-                            chunk = f.read(min(65536, rem))
-                            if not chunk:
-                                break
-                            self.wfile.write(chunk)
-                            rem -= len(chunk)
+                    try:
+                        self.send_response(206)
+                        self.send_header("Content-Type", mime)
+                        self.send_header("Accept-Ranges", "bytes")
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                        self.send_header("Content-Length", str(length))
+                        self.send_header("Cache-Control", "no-cache")
+                        self.end_headers()
+                        with open(file_path, "rb") as f:
+                            f.seek(start)
+                            rem = length
+                            while rem > 0:
+                                chunk = f.read(min(65536, rem))
+                                if not chunk:
+                                    break
+                                self.wfile.write(chunk)
+                                rem -= len(chunk)
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                        return
                     return
 
-            self.send_response(200)
-            self.send_header("Content-Type", mime)
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(size))
-            self.send_header("Cache-Control", "no-cache")
-            self.end_headers()
-            with open(file_path, "rb") as f:
-                while True:
-                    chunk = f.read(65536)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(size))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                with open(file_path, "rb") as f:
+                    while True:
+                        chunk = f.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                return
 
         def _send_sse(self):
             q = ctrl.subscribe()

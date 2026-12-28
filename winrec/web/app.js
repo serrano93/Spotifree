@@ -3,6 +3,8 @@
 
   const state = {
     view: "live",
+    groupBy: "tracks",
+    activeGroup: null,
     filter: "all",
     query: "",
     status: "stopped",
@@ -15,6 +17,8 @@
     flacCount: 0,
     track: null,
     detailItem: null,
+    playQueue: [],
+    playIndex: -1,
     lyrics: [],
     level: 0,
     peakHold: 0,
@@ -22,6 +26,8 @@
     reducedMotion: false,
     lastSharedCover: null,
     lastSharedTitle: null,
+    lastSharedGroupCover: null,
+    lastSharedGroupTitle: null,
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -222,8 +228,8 @@
       .join("");
   }
 
-  function filteredLibrary() {
-    const q = state.query.trim().toLowerCase();
+  function filteredLibrary(applyQuery = true) {
+    const q = applyQuery ? state.query.trim().toLowerCase() : "";
     return (state.library || []).filter((it) => {
       const isInc = Boolean(it.in_incomplete_dir || it.complete === false);
       if (state.filter === "complete" && isInc) return false;
@@ -236,12 +242,268 @@
     });
   }
 
+  function normKey(val, fallback) {
+    const s = (val || "").trim();
+    return {
+      key: (s || fallback).toLowerCase(),
+      label: s || fallback,
+    };
+  }
+
+  function groupByArtist(items) {
+    const map = new Map();
+    for (const it of items) {
+      const { key, label } = normKey(it.artist, "Artista desconocido");
+      let g = map.get(key);
+      if (!g) {
+        g = {
+          key,
+          name: label,
+          tracks: [],
+          albumSet: new Set(),
+          totalDuration: 0,
+          totalBytes: 0,
+          artwork_url: null,
+        };
+        map.set(key, g);
+      }
+      g.tracks.push(it);
+      const alb = normKey(it.album, "Singles");
+      g.albumSet.add(alb.key);
+      g.totalDuration += Number(it.duration_s) || 0;
+      g.totalBytes += Number(it.size_bytes) || 0;
+      if (!g.artwork_url && it.artwork_url) g.artwork_url = it.artwork_url;
+    }
+    const groups = Array.from(map.values()).map((g) => ({
+      ...g,
+      albumCount: g.albumSet.size,
+      trackCount: g.tracks.length,
+    }));
+    groups.sort((a, b) => a.name.localeCompare(b.name, "es", { sensitivity: "base" }));
+    return groups;
+  }
+
+  function groupByAlbum(items) {
+    const map = new Map();
+    for (const it of items) {
+      const art = normKey(it.artist, "Artista desconocido");
+      const alb = normKey(it.album, "Singles");
+      const key = `${art.key}::${alb.key}`;
+      let g = map.get(key);
+      if (!g) {
+        g = {
+          key,
+          artistKey: art.key,
+          artist: art.label,
+          title: alb.label,
+          year: null,
+          genre: "",
+          artwork_url: null,
+          tracks: [],
+          totalDuration: 0,
+          totalBytes: 0,
+        };
+        map.set(key, g);
+      }
+      g.tracks.push(it);
+      if (g.year == null && it.year) g.year = it.year;
+      if (!g.genre && it.genre) g.genre = it.genre;
+      if (!g.artwork_url && it.artwork_url) g.artwork_url = it.artwork_url;
+      g.totalDuration += Number(it.duration_s) || 0;
+      g.totalBytes += Number(it.size_bytes) || 0;
+    }
+    const groups = Array.from(map.values());
+    groups.sort((a, b) => {
+      const ya = Number(a.year) || 0;
+      const yb = Number(b.year) || 0;
+      if (ya !== yb) return yb - ya;
+      return a.title.localeCompare(b.title, "es", { sensitivity: "base" });
+    });
+    return groups;
+  }
+
+  function renderTrackBadges(it) {
+    const isInc = Boolean(it.in_incomplete_dir || it.complete === false);
+    const badges = [];
+    if (isInc) badges.push(`<span class="badge warn">Incompleta</span>`);
+    else if (it.complete === true) badges.push(`<span class="badge ok">✓</span>`);
+    if (it.has_lyrics) badges.push(`<span class="badge">LRC</span>`);
+    if (it.format) badges.push(`<span class="badge">${esc(it.format.toUpperCase())}</span>`);
+    return badges.join("");
+  }
+
+  function renderCoverMarkup(url, fallbackChar = "♪", sizeStyle = "") {
+    if (url) return `<img class="cover-img" src="${esc(url)}" alt="" />`;
+    return `<div class="cover-placeholder"${sizeStyle ? ` style="${sizeStyle}"` : ""}>${fallbackChar}</div>`;
+  }
+
+  function clearSharedGroupClasses() {
+    if (state.lastSharedGroupCover) state.lastSharedGroupCover.classList.remove("is-shared-group-cover");
+    if (state.lastSharedGroupTitle) state.lastSharedGroupTitle.classList.remove("is-shared-group-title");
+    const heroCov = $("#lib-grid .group-hero-cover");
+    const heroTit = $("#lib-grid .group-hero-title");
+    if (heroCov) heroCov.classList.remove("is-shared-group-cover");
+    if (heroTit) heroTit.classList.remove("is-shared-group-title");
+    state.lastSharedGroupCover = null;
+    state.lastSharedGroupTitle = null;
+  }
+
+  let currentQueueMap = new Map();
+  let currentHeroQueue = [];
+
+  function renderAlbumTrackRows(tracks, queueKeyPrefix) {
+    return tracks
+      .map((it, idx) => {
+        const qKey = `${queueKeyPrefix}:${idx}`;
+        currentQueueMap.set(qKey, { item: it, list: tracks });
+        return `
+          <button class="album-track-row" type="button" data-group-track="${esc(qKey)}">
+            <span class="album-track-num">${idx + 1}</span>
+            <div class="album-track-info">
+              <div class="album-track-title">${esc(it.title)}</div>
+              <div class="album-track-sub">${esc(it.artist || "")}</div>
+            </div>
+            <div class="row-badges">${renderTrackBadges(it)}</div>
+            <div class="row-dur">${fmtDur(it.duration_s)}</div>
+          </button>`;
+      })
+      .join("");
+  }
+
+  function renderGroupDrilldown() {
+    const grid = $("#lib-grid");
+    const ag = state.activeGroup;
+    const allFilteredNoQuery = filteredLibrary(false);
+    const matchingQuery = filteredLibrary(true);
+
+    grid.classList.add("is-drilldown");
+    currentQueueMap = new Map();
+    currentHeroQueue = [];
+
+    if (ag.type === "artist") {
+      const artistAll = allFilteredNoQuery.filter((it) => normKey(it.artist, "Artista desconocido").key === ag.key);
+      if (!artistAll.length) {
+        state.activeGroup = null;
+        grid.classList.remove("is-drilldown");
+        renderLibrary();
+        return;
+      }
+      const artistMatched = matchingQuery.filter((it) => normKey(it.artist, "Artista desconocido").key === ag.key);
+      const artistInfo = groupByArtist(artistAll)[0];
+      const albumGroupsAll = groupByAlbum(artistAll);
+      const albumGroupsMatched = groupByAlbum(artistMatched);
+      const orderedMatchedTracks = albumGroupsMatched.flatMap((g) => g.tracks);
+      currentHeroQueue = orderedMatchedTracks;
+
+      const totalBytes = artistMatched.reduce((a, b) => a + (b.size_bytes || 0), 0);
+      $("#lib-stats").textContent = `${artistMatched.length} pista${artistMatched.length === 1 ? "" : "s"} · ${fmtSize(totalBytes)}`;
+
+      const sectionsHtml = albumGroupsMatched.length
+        ? albumGroupsMatched
+            .map((alb, aIdx) => {
+              const albBtnKey = `albplay:${aIdx}`;
+              currentQueueMap.set(albBtnKey, { item: alb.tracks[0], list: alb.tracks });
+              const metaParts = [alb.year, alb.genre, `${alb.tracks.length} pista${alb.tracks.length === 1 ? "" : "s"}`, fmtDur(alb.totalDuration)].filter(Boolean);
+              return `
+                <section class="album-section">
+                  <div class="album-section-head">
+                    <div class="cover-frame album-section-cover">${renderCoverMarkup(alb.artwork_url, "♪", "font-size:18px")}</div>
+                    <div class="album-section-meta">
+                      <h3 class="album-section-title">${esc(alb.title)}</h3>
+                      <div class="album-section-sub">${esc(metaParts.join(" · "))}</div>
+                    </div>
+                    <button class="soft-btn accent-outline" type="button" data-play-queue="${esc(albBtnKey)}">Reproducir</button>
+                  </div>
+                  <div class="album-track-list">
+                    ${renderAlbumTrackRows(alb.tracks, `a${aIdx}`)}
+                  </div>
+                </section>`;
+            })
+            .join("")
+        : `<div class="empty-state"><p>Ninguna pista de este artista coincide con tu búsqueda.</p><span class="empty-hint">Borra el texto del buscador para ver los ${albumGroupsAll.length} álbum(es).</span></div>`;
+
+      grid.innerHTML = `
+        <div class="group-hero">
+          <div class="group-hero-top">
+            <button class="group-back-btn" type="button" data-group-back="true">← Volver a artistas</button>
+            <span class="eyebrow">Artista</span>
+          </div>
+          <div class="group-hero-main">
+            <div class="cover-frame group-hero-cover is-circular">${renderCoverMarkup(artistInfo.artwork_url, "♪", "font-size:36px")}</div>
+            <div class="group-hero-info">
+              <h2 class="group-hero-title">${esc(artistInfo.name)}</h2>
+              <p class="group-hero-sub">${artistInfo.albumCount} álbum${artistInfo.albumCount === 1 ? "" : "es"} · ${artistInfo.trackCount} pista${artistInfo.trackCount === 1 ? "" : "s"} · ${fmtDur(artistInfo.totalDuration)} · ${fmtSize(artistInfo.totalBytes)}</p>
+              <div class="group-hero-actions">
+                <button class="primary-btn" type="button" data-play-hero="true"${orderedMatchedTracks.length ? "" : " disabled"}>Reproducir todo</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        ${sectionsHtml}`;
+      return;
+    }
+
+    // Album drill-down
+    const albumAll = allFilteredNoQuery.filter((it) => {
+      const art = normKey(it.artist, "Artista desconocido").key;
+      const alb = normKey(it.album, "Singles").key;
+      return `${art}::${alb}` === ag.key;
+    });
+    if (!albumAll.length) {
+      state.activeGroup = null;
+      grid.classList.remove("is-drilldown");
+      renderLibrary();
+      return;
+    }
+    const albumMatched = matchingQuery.filter((it) => {
+      const art = normKey(it.artist, "Artista desconocido").key;
+      const alb = normKey(it.album, "Singles").key;
+      return `${art}::${alb}` === ag.key;
+    });
+    const albumInfo = groupByAlbum(albumAll)[0];
+    currentHeroQueue = albumMatched;
+    const totalBytes = albumMatched.reduce((a, b) => a + (b.size_bytes || 0), 0);
+    $("#lib-stats").textContent = `${albumMatched.length} pista${albumMatched.length === 1 ? "" : "s"} · ${fmtSize(totalBytes)}`;
+
+    const subParts = [albumInfo.artist, albumInfo.year, albumInfo.genre, `${albumInfo.tracks.length} pista${albumInfo.tracks.length === 1 ? "" : "s"}`, fmtDur(albumInfo.totalDuration), fmtSize(albumInfo.totalBytes)].filter(Boolean);
+    const bodyHtml = albumMatched.length
+      ? `<section class="album-section"><div class="album-track-list">${renderAlbumTrackRows(albumMatched, "alb")}</div></section>`
+      : `<div class="empty-state"><p>Ninguna pista de este álbum coincide con tu búsqueda.</p><span class="empty-hint">Borra el texto del buscador para ver todas las pistas del álbum.</span></div>`;
+
+    grid.innerHTML = `
+      <div class="group-hero">
+        <div class="group-hero-top">
+          <button class="group-back-btn" type="button" data-group-back="true">← Volver a álbumes</button>
+          <span class="eyebrow">Álbum</span>
+        </div>
+        <div class="group-hero-main">
+          <div class="cover-frame group-hero-cover">${renderCoverMarkup(albumInfo.artwork_url, "♪", "font-size:36px")}</div>
+          <div class="group-hero-info">
+            <h2 class="group-hero-title">${esc(albumInfo.title)}</h2>
+            <p class="group-hero-sub">${esc(subParts.join(" · "))}</p>
+            <div class="group-hero-actions">
+              <button class="primary-btn" type="button" data-play-hero="true"${albumMatched.length ? "" : " disabled"}>Reproducir todo</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      ${bodyHtml}`;
+  }
+
   function renderLibrary() {
+    if (state.activeGroup) {
+      renderGroupDrilldown();
+      return;
+    }
+
     const items = filteredLibrary();
     const totalBytes = items.reduce((a, b) => a + (b.size_bytes || 0), 0);
-    $("#lib-stats").textContent = `${items.length} pista${items.length === 1 ? "" : "s"} · ${fmtSize(totalBytes)}`;
     const grid = $("#lib-grid");
+    grid.classList.remove("is-drilldown");
+    currentQueueMap = new Map();
+
     if (!items.length) {
+      $("#lib-stats").textContent = `0 pistas · ${fmtSize(0)}`;
       grid.innerHTML = `
         <div class="empty-state" style="grid-column:1/-1">
           <p>No hay pistas que coincidan con este filtro.</p>
@@ -249,29 +511,93 @@
         </div>`;
       return;
     }
+
+    if (state.groupBy === "artists") {
+      const artists = groupByArtist(items);
+      $("#lib-stats").textContent = `${artists.length} artista${artists.length === 1 ? "" : "s"} · ${items.length} pista${items.length === 1 ? "" : "s"} · ${fmtSize(totalBytes)}`;
+      grid.innerHTML = artists
+        .map((g) => `
+          <button class="artist-card" type="button" data-open-artist="${esc(g.key)}">
+            <div class="cover-frame artist-cover">${renderCoverMarkup(g.artwork_url, "♪", "font-size:36px")}</div>
+            <div class="artist-card-title">${esc(g.name)}</div>
+            <div class="artist-card-sub">${g.albumCount} álbum${g.albumCount === 1 ? "" : "es"} · ${g.trackCount} pista${g.trackCount === 1 ? "" : "s"}</div>
+          </button>`)
+        .join("");
+      return;
+    }
+
+    if (state.groupBy === "albums") {
+      const albums = groupByAlbum(items);
+      $("#lib-stats").textContent = `${albums.length} álbum${albums.length === 1 ? "" : "es"} · ${items.length} pista${items.length === 1 ? "" : "s"} · ${fmtSize(totalBytes)}`;
+      grid.innerHTML = albums
+        .map((g) => {
+          const footParts = [g.year, `${g.tracks.length} pista${g.tracks.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+          return `
+            <button class="album-card" type="button" data-open-album="${esc(g.key)}">
+              <div class="cover-frame lib-cover">${renderCoverMarkup(g.artwork_url, "♪")}</div>
+              <div class="album-card-title">${esc(g.title)}</div>
+              <div class="album-card-sub">${esc(g.artist)}</div>
+              <div class="lib-card-foot">
+                <span class="badge">${esc(footParts)}</span>
+                <span class="lib-card-dur">${fmtDur(g.totalDuration)}</span>
+              </div>
+            </button>`;
+        })
+        .join("");
+      return;
+    }
+
+    $("#lib-stats").textContent = `${items.length} pista${items.length === 1 ? "" : "s"} · ${fmtSize(totalBytes)}`;
     grid.innerHTML = items
-      .map((it) => {
-        const cov = it.artwork_url
-          ? `<img class="cover-img" src="${esc(it.artwork_url)}" alt="" />`
-          : `<div class="cover-placeholder">♪</div>`;
-        const isInc = Boolean(it.in_incomplete_dir || it.complete === false);
-        const badges = [];
-        if (isInc) badges.push(`<span class="badge warn">Incompleta</span>`);
-        else if (it.complete === true) badges.push(`<span class="badge ok">✓</span>`);
-        if (it.has_lyrics) badges.push(`<span class="badge">LRC</span>`);
-        if (it.format) badges.push(`<span class="badge">${esc(it.format.toUpperCase())}</span>`);
-        return `
-          <button class="lib-card" type="button" data-lib-rel="${esc(it.rel)}">
-            <div class="cover-frame lib-cover">${cov}</div>
-            <div class="lib-card-title">${esc(it.title)}</div>
-            <div class="lib-card-sub">${esc(it.artist)}${it.album ? ` · ${esc(it.album)}` : ""}</div>
-            <div class="lib-card-foot">
-              <span class="row-badges">${badges.join("")}</span>
-              <span class="lib-card-dur">${fmtDur(it.duration_s)}</span>
-            </div>
-          </button>`;
-      })
+      .map((it) => `
+        <button class="lib-card" type="button" data-lib-rel="${esc(it.rel)}">
+          <div class="cover-frame lib-cover">${renderCoverMarkup(it.artwork_url, "♪")}</div>
+          <div class="lib-card-title">${esc(it.title)}</div>
+          <div class="lib-card-sub">${esc(it.artist)}${it.album ? ` · ${esc(it.album)}` : ""}</div>
+          <div class="lib-card-foot">
+            <span class="row-badges">${renderTrackBadges(it)}</span>
+            <span class="lib-card-dur">${fmtDur(it.duration_s)}</span>
+          </div>
+        </button>`)
       .join("");
+  }
+
+  function enterGroup(type, key, sourceEl) {
+    clearSharedGroupClasses();
+    const srcCover = sourceEl ? sourceEl.querySelector(".cover-frame") : null;
+    const srcTitle = sourceEl ? sourceEl.querySelector(".artist-card-title, .album-card-title") : null;
+    if (srcCover) srcCover.classList.add("is-shared-group-cover");
+    if (srcTitle) srcTitle.classList.add("is-shared-group-title");
+    state.lastSharedGroupCover = srcCover;
+    state.lastSharedGroupTitle = srcTitle;
+
+    const vt = withViewTransition(() => {
+      if (srcCover) srcCover.classList.remove("is-shared-group-cover");
+      if (srcTitle) srcTitle.classList.remove("is-shared-group-title");
+      state.activeGroup = { type, key };
+      renderLibrary();
+      const heroCov = $("#lib-grid .group-hero-cover");
+      const heroTit = $("#lib-grid .group-hero-title");
+      if (heroCov) heroCov.classList.add("is-shared-group-cover");
+      if (heroTit) heroTit.classList.add("is-shared-group-title");
+      $("#workspace").scrollTop = 0;
+    });
+
+    if (vt && vt.finished) {
+      vt.finished.finally(() => clearSharedGroupClasses());
+    } else {
+      clearSharedGroupClasses();
+    }
+  }
+
+  function exitGroup() {
+    if (!state.activeGroup) return;
+    clearSharedGroupClasses();
+    withViewTransition(() => {
+      state.activeGroup = null;
+      renderLibrary();
+      $("#workspace").scrollTop = 0;
+    });
   }
 
   function renderDevices() {
@@ -361,11 +687,31 @@
     state.lastSharedTitle = null;
   }
 
-  async function openDetail(item, sourceEl) {
+  function updatePlayerNav() {
+    const prevBtn = $("#player-prev");
+    const nextBtn = $("#player-next");
+    if (!prevBtn || !nextBtn) return;
+    const len = state.playQueue.length;
+    const hasIdx = state.playIndex >= 0 && len > 1;
+    prevBtn.disabled = !hasIdx || state.playIndex <= 0;
+    nextBtn.disabled = !hasIdx || state.playIndex >= len - 1;
+  }
+
+  async function openDetail(item, sourceEl, queueList = null, autoPlay = false) {
     if (!item) return;
+    if (Array.isArray(queueList) && queueList.length) {
+      state.playQueue = queueList.slice();
+      state.playIndex = state.playQueue.findIndex(
+        (x) => (item.id && x.id === item.id) || (item.rel && x.rel === item.rel)
+      );
+    } else if (queueList === null) {
+      state.playQueue = [item];
+      state.playIndex = 0;
+    }
+
     clearSharedClasses();
     const srcCover = sourceEl ? sourceEl.querySelector(".cover-frame") : null;
-    const srcTitle = sourceEl ? sourceEl.querySelector(".lib-card-title, .row-title") : null;
+    const srcTitle = sourceEl ? sourceEl.querySelector(".lib-card-title, .row-title, .album-track-title") : null;
     if (srcCover) srcCover.classList.add("is-shared-cover");
     if (srcTitle) srcTitle.classList.add("is-shared-title");
     state.lastSharedCover = srcCover;
@@ -413,6 +759,7 @@
       $("#player-cur").textContent = "00:00";
       $("#player-dur").textContent = fmtDur(item.duration_s);
       updatePlayIcons(false);
+      updatePlayerNav();
 
       $("#detail-overlay").classList.remove("hidden");
       $("#app-shell").classList.add("is-blurred");
@@ -427,6 +774,10 @@
     } else {
       $("#detail-cover-wrap").classList.remove("is-shared-cover");
       $("#detail-title").classList.remove("is-shared-title");
+    }
+
+    if (autoPlay && item.audio_url) {
+      $("#detail-audio").play().catch(() => {});
     }
 
     // Cargar letras .lrc si hay
@@ -447,6 +798,17 @@
           }
         }
       } catch {}
+    }
+  }
+
+  function playQueueOffset(delta) {
+    if (state.playIndex < 0 || !state.playQueue.length) return;
+    const nextIdx = state.playIndex + delta;
+    if (nextIdx < 0 || nextIdx >= state.playQueue.length) return;
+    const nextItem = state.playQueue[nextIdx];
+    if (nextItem) {
+      state.playIndex = nextIdx;
+      openDetail(nextItem, null, state.playQueue, true);
     }
   }
 
@@ -736,12 +1098,30 @@
       state.query = e.target.value;
       renderLibrary();
     });
-    $$(".seg-btn").forEach((btn) =>
+    $$(".seg-btn[data-group]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const nextGroup = btn.dataset.group;
+        if (nextGroup === state.groupBy && !state.activeGroup) return;
+        clearSharedGroupClasses();
+        withViewTransition(() => {
+          state.groupBy = nextGroup;
+          state.activeGroup = null;
+          $$(".seg-btn[data-group]").forEach((b) => {
+            const on = b.dataset.group === state.groupBy;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-selected", String(on));
+          });
+          renderLibrary();
+          $("#workspace").scrollTop = 0;
+        });
+      })
+    );
+    $$(".seg-btn[data-filter]").forEach((btn) =>
       btn.addEventListener("click", () => {
         if (btn.dataset.filter === state.filter) return;
         withViewTransition(() => {
           state.filter = btn.dataset.filter;
-          $$(".seg-btn").forEach((b) => {
+          $$(".seg-btn[data-filter]").forEach((b) => {
             const on = b.dataset.filter === state.filter;
             b.classList.toggle("is-active", on);
             b.setAttribute("aria-selected", String(on));
@@ -753,21 +1133,57 @@
     $("#btn-maint").addEventListener("click", runMaintenanceAction);
     $("#btn-export").addEventListener("click", runExportAction);
 
-    // Click rows/cards → Detail (Shared element)
+    // Click rows/cards → Detail (Shared element) or Drill-down
     $("#session-list").addEventListener("click", (e) => {
       const row = e.target.closest("[data-session-id]");
       if (!row) return;
       const seg = state.sessionTracks.find((x) => x.id === row.dataset.sessionId);
       if (seg && seg.audio_url) {
         const libMatch = state.library.find((l) => l.id === seg.id) || seg;
-        openDetail(libMatch, row);
+        const queue = state.sessionTracks
+          .filter((x) => x.audio_url)
+          .map((x) => state.library.find((l) => l.id === x.id) || x);
+        openDetail(libMatch, row, queue, false);
       }
     });
     $("#lib-grid").addEventListener("click", (e) => {
+      const backBtn = e.target.closest("[data-group-back]");
+      if (backBtn) {
+        exitGroup();
+        return;
+      }
+      const heroPlayBtn = e.target.closest("[data-play-hero]");
+      if (heroPlayBtn && currentHeroQueue.length) {
+        openDetail(currentHeroQueue[0], null, currentHeroQueue, true);
+        return;
+      }
+      const albPlayBtn = e.target.closest("[data-play-queue]");
+      if (albPlayBtn) {
+        const entry = currentQueueMap.get(albPlayBtn.dataset.playQueue);
+        if (entry && entry.item) openDetail(entry.item, null, entry.list, true);
+        return;
+      }
+      const groupTrackBtn = e.target.closest("[data-group-track]");
+      if (groupTrackBtn) {
+        const entry = currentQueueMap.get(groupTrackBtn.dataset.groupTrack);
+        if (entry && entry.item) openDetail(entry.item, groupTrackBtn, entry.list, false);
+        return;
+      }
+      const artistCard = e.target.closest("[data-open-artist]");
+      if (artistCard) {
+        enterGroup("artist", artistCard.dataset.openArtist, artistCard);
+        return;
+      }
+      const albumCard = e.target.closest("[data-open-album]");
+      if (albumCard) {
+        enterGroup("album", albumCard.dataset.openAlbum, albumCard);
+        return;
+      }
       const card = e.target.closest("[data-lib-rel]");
       if (!card) return;
-      const item = state.library.find((x) => x.rel === card.dataset.libRel);
-      if (item) openDetail(item, card);
+      const list = filteredLibrary();
+      const item = list.find((x) => x.rel === card.dataset.libRel);
+      if (item) openDetail(item, card, list, false);
     });
 
     // Detail & Player
@@ -805,9 +1221,17 @@
       if (audio.paused) audio.play().catch(() => {});
       else audio.pause();
     });
+    $("#player-prev").addEventListener("click", () => playQueueOffset(-1));
+    $("#player-next").addEventListener("click", () => playQueueOffset(1));
     audio.addEventListener("play", () => updatePlayIcons(true));
     audio.addEventListener("pause", () => updatePlayIcons(false));
-    audio.addEventListener("ended", () => updatePlayIcons(false));
+    audio.addEventListener("ended", () => {
+      if (state.playIndex >= 0 && state.playIndex + 1 < state.playQueue.length) {
+        playQueueOffset(1);
+      } else {
+        updatePlayIcons(false);
+      }
+    });
     audio.addEventListener("loadedmetadata", () => {
       if (isFinite(audio.duration)) $("#player-dur").textContent = fmtDur(audio.duration);
     });
