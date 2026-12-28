@@ -466,28 +466,56 @@
     $("#icon-pause").classList.toggle("hidden", !playing);
   }
 
-  // --- Dock Magnification (Gaussian, GPU transform only) ---
+  // --- Dock Magnification (Gaussian + desplazamiento repelente sin solapamiento) ---
   const dock = $("#dock");
   const dockItems = $$(".dock-item");
   const dockTargets = dockItems.map(() => 0);
   const dockCurrent = dockItems.map(() => 0);
   let dockRaf = 0;
+  let hoveredIdx = -1;
+
+  function setHoveredDock(idx) {
+    if (idx === hoveredIdx) return;
+    if (hoveredIdx >= 0 && dockItems[hoveredIdx]) {
+      dockItems[hoveredIdx].classList.remove("is-hovered");
+    }
+    hoveredIdx = idx;
+    if (hoveredIdx >= 0 && dockItems[hoveredIdx]) {
+      dockItems[hoveredIdx].classList.add("is-hovered");
+    }
+  }
 
   function resetDockTransforms() {
     dockTargets.fill(0);
     dockCurrent.fill(0);
+    setHoveredDock(-1);
     dockItems.forEach((el) => (el.style.transform = ""));
   }
 
   function stepDock() {
     let active = false;
+    const extras = new Array(dockItems.length);
+    const padFactor = 1.25; // espacio extra al expandirse los vecinos
+    let totalExtra = 0;
     for (let i = 0; i < dockItems.length; i++) {
       dockCurrent[i] += (dockTargets[i] - dockCurrent[i]) * 0.24;
       if (Math.abs(dockTargets[i] - dockCurrent[i]) > 0.002) active = true;
       else dockCurrent[i] = dockTargets[i];
+      const baseW = dockItems[i].offsetWidth || 48;
+      const ex = baseW * 0.34 * dockCurrent[i] * padFactor;
+      extras[i] = ex;
+      totalExtra += ex;
+    }
+
+    let acc = 0;
+    for (let i = 0; i < dockItems.length; i++) {
       const v = dockCurrent[i];
-      if (v > 0.001) {
-        dockItems[i].style.transform = `translateY(${(-8 * v).toFixed(2)}px) scale(${(1 + 0.34 * v).toFixed(3)})`;
+      const shiftX = acc + extras[i] / 2 - totalExtra / 2;
+      acc += extras[i];
+      if (v > 0.001 || Math.abs(shiftX) > 0.1) {
+        const scale = 1 + 0.34 * v;
+        const liftY = -8 * v;
+        dockItems[i].style.transform = `translate3d(${shiftX.toFixed(2)}px, ${liftY.toFixed(2)}px, 0) scale(${scale.toFixed(3)})`;
       } else {
         dockItems[i].style.transform = "";
       }
@@ -497,17 +525,27 @@
 
   if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
     dock.addEventListener("pointermove", (e) => {
-      if (!motionAllowed()) return;
-      const sigma = 72;
+      const dockLeft = dock.getBoundingClientRect().left;
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      const sigma = 64;
+
       dockItems.forEach((el, i) => {
-        const r = el.getBoundingClientRect();
-        const cx = r.left + r.width / 2;
-        const dist = e.clientX - cx;
-        dockTargets[i] = Math.exp(-(dist * dist) / (2 * sigma * sigma));
+        // offsetLeft / offsetWidth ignoran transforms -> sin jitter ni saltos
+        const cx = dockLeft + el.offsetLeft + el.offsetWidth / 2;
+        const dist = Math.abs(e.clientX - cx);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = i;
+        }
+        dockTargets[i] = motionAllowed() ? Math.exp(-(dist * dist) / (2 * sigma * sigma)) : 0;
       });
-      if (!dockRaf) dockRaf = requestAnimationFrame(stepDock);
+
+      setHoveredDock(bestDist < 38 ? bestIdx : -1);
+      if (motionAllowed() && !dockRaf) dockRaf = requestAnimationFrame(stepDock);
     });
     dock.addEventListener("pointerleave", () => {
+      setHoveredDock(-1);
       dockTargets.fill(0);
       if (!dockRaf) dockRaf = requestAnimationFrame(stepDock);
     });

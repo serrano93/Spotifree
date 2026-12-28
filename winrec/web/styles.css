@@ -543,65 +543,96 @@ button { font-family: inherit; cursor: pointer; }
 .switch-row input:checked + .switch-track::after { transform: translateX(16px); background: #0b0d0d; }
 .sep { border: none; border-top: 1px solid var(--border); margin: 4px 0; }
 
-/* Dock flotante inferior (Magnification) */
+/* Dock flotante inferior (Magnification sin solapamiento) */
 .dock {
   position: fixed;
   left: 50%;
-  bottom: 16px;
+  bottom: 18px;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  border-radius: 22px;
-  background: rgba(22, 27, 26, 0.78);
+  gap: 14px;
+  padding: 10px 22px;
+  border-radius: 24px;
+  background: rgba(20, 25, 24, 0.82);
   backdrop-filter: blur(16px);
   border: 1px solid var(--border-strong);
-  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.6);
   z-index: 40;
 }
 .dock-item {
   position: relative;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
+  width: 48px;
+  height: 48px;
+  border-radius: 15px;
   border: 1px solid transparent;
-  background: transparent;
+  background: rgba(255, 255, 255, 0.03);
   color: var(--muted);
   display: grid;
   place-items: center;
   transform-origin: center bottom;
   will-change: transform;
-  transition: color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+  transition:
+    color 160ms var(--ease-out),
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out);
 }
-.dock-item:hover { color: var(--ink); background: rgba(255, 255, 255, 0.08); }
+.dock-item svg { width: 22px; height: 22px; pointer-events: none; }
 .dock-item.is-active {
   color: var(--green);
   background: var(--green-soft);
-  border-color: rgba(29, 185, 84, 0.32);
+  border-color: rgba(29, 185, 84, 0.3);
+}
+.dock-item.is-active::before {
+  content: "";
+  position: absolute;
+  bottom: -6px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--green);
+  transform: translateX(-50%);
+}
+.dock-item.is-hovered {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(29, 185, 84, 0.72);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(29, 185, 84, 0.22);
+  z-index: 2;
+}
+.dock-item.is-active.is-hovered {
+  color: #7ef0a6;
+  background: rgba(29, 185, 84, 0.24);
 }
 .dock-item::after {
   content: attr(data-tip);
   position: absolute;
-  bottom: calc(100% + 10px);
+  bottom: calc(100% + 14px);
   left: 50%;
   transform: translateX(-50%) translateY(4px);
-  padding: 4px 9px;
-  border-radius: 8px;
-  background: rgba(11, 13, 13, 0.92);
-  border: 1px solid var(--border);
-  color: var(--ink);
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: #0e1211;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ffffff;
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.5);
   transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
-  .dock-item:hover::after { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .dock-item.is-hovered::after { opacity: 1; transform: translateX(-50%) translateY(0); }
 }
-.dock-sep { width: 1px; height: 24px; background: var(--border-strong); margin: 0 4px; }
+html[data-motion="reduced"] .dock-item:hover::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+.dock-sep { width: 1px; height: 26px; background: var(--border-strong); margin: 0 4px; flex-shrink: 0; }
 
 /* Detail Overlay (Blur + Shared Element) */
 .detail-overlay {
