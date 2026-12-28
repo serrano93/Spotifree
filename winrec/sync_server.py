@@ -130,7 +130,7 @@ def make_qr_svg(uri: str) -> str:
 
     qr = segno.make(uri, error="m")
     buf = io.BytesIO()
-    qr.save(buf, kind="svg", xmldecl=False, border=2, dark="#0B0D0D", light="#FFFFFF")
+    qr.save(buf, kind="svg", xmldecl=False, omitsize=True, border=2, dark="#0B0D0D", light="#FFFFFF")
     return buf.getvalue().decode("utf-8")
 
 
