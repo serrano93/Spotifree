@@ -1,6 +1,6 @@
 import { artworkSrc, bridge } from "../bridge";
 import type { LocalTrack, LyricLine, PlaybackState } from "../types";
-import { esc, fmtDur, motionAllowed, parseLrc, withViewTransition } from "../util";
+import { esc, fmtDur, motionAllowed, parseLrc, toast, withViewTransition } from "../util";
 
 export interface PlayerCallbacks {
   getTracks: () => LocalTrack[];
@@ -116,7 +116,9 @@ export class PlayerUI {
     this.lyrics = parsed;
     emptyEl?.classList.add("hidden");
     if (linesEl) {
-      linesEl.innerHTML = parsed.map((l, i) => `<div class="lyric-line" data-lidx="${i}">${esc(l.text)}</div>`).join("");
+      linesEl.innerHTML = parsed
+        .map((l, i) => `<div class="lyric-line" data-lidx="${i}" data-time="${l.time.toFixed(3)}">${esc(l.text)}</div>`)
+        .join("");
     }
   }
 
@@ -218,11 +220,15 @@ export class PlayerUI {
     document.getElementById("now-prev")?.addEventListener("click", () => bridge.prev());
     document.getElementById("now-next")?.addEventListener("click", () => bridge.next());
     document.getElementById("now-shuffle")?.addEventListener("click", () => {
-      bridge.setShuffle(!this.state.shuffle);
+      const next = !this.state.shuffle;
+      bridge.setShuffle(next);
+      toast(next ? "Aleatorio activado" : "Aleatorio desactivado");
     });
     document.getElementById("now-repeat")?.addEventListener("click", () => {
       const next = (this.state.repeatMode + 1) % 3;
       bridge.setRepeat(next);
+      const labels = ["Repetir: No", "Repetir: Toda la cola", "Repetir: Esta pista"];
+      toast(labels[next] || "Repetir");
     });
     document.getElementById("now-share")?.addEventListener("click", () => {
       if (!this.currentTrack) return;
@@ -230,7 +236,22 @@ export class PlayerUI {
       this.cb.onShareTrack(this.currentTrack.id, this.currentTrack.title);
     });
 
+    document.getElementById("now-lyrics-lines")?.addEventListener("click", (e) => {
+      const line = (e.target as HTMLElement).closest<HTMLElement>("[data-time]");
+      if (!line) return;
+      const t = Number(line.dataset.time);
+      if (Number.isFinite(t) && t >= 0) {
+        const ms = Math.round(t * 1000);
+        this.state.positionMs = ms;
+        this.renderProgress(ms, this.state.durationMs || (this.currentTrack?.duration_s || 0) * 1000);
+        bridge.seekTo(ms);
+      }
+    });
+
     const seek = document.getElementById("now-seek") as HTMLInputElement | null;
+    const stopSeeking = () => { this.seeking = false; };
+    seek?.addEventListener("pointerdown", () => { this.seeking = true; });
+    seek?.addEventListener("touchstart", () => { this.seeking = true; }, { passive: true });
     seek?.addEventListener("input", () => {
       this.seeking = true;
       const dur = this.state.durationMs || (this.currentTrack?.duration_s || 0) * 1000;
@@ -240,9 +261,16 @@ export class PlayerUI {
     });
     seek?.addEventListener("change", async () => {
       const dur = this.state.durationMs || (this.currentTrack?.duration_s || 0) * 1000;
-      const ms = (Number(seek.value) / 1000) * dur;
-      await bridge.seekTo(ms);
-      this.seeking = false;
+      const ms = Math.round((Number(seek.value) / 1000) * dur);
+      this.state.positionMs = ms;
+      this.renderProgress(ms, dur);
+      try {
+        await bridge.seekTo(ms);
+      } finally {
+        stopSeeking();
+      }
     });
+    seek?.addEventListener("pointercancel", stopSeeking);
+    seek?.addEventListener("blur", stopSeeking);
   }
 }

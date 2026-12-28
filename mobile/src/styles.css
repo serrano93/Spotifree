@@ -769,7 +769,12 @@ html[data-motion="reduced"] *::after {
 .now-sub { margin: 0; font-size: 14px; color: var(--muted); }
 
 .now-seek-wrap { margin-bottom: 12px; }
-.now-seek { width: 100%; accent-color: var(--green); }
+.now-seek {
+  width: 100%;
+  height: 28px;
+  accent-color: var(--green);
+  touch-action: none;
+}
 .now-times {
   display: flex;
   justify-content: space-between;
@@ -828,8 +833,14 @@ html[data-motion="reduced"] *::after {
   font-size: 14px;
   color: var(--muted);
   opacity: 0.72;
-  transition: color 200ms var(--ease-out), opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 6px;
+  transition: color 200ms var(--ease-out), opacity 200ms var(--ease-out), transform 200ms var(--ease-out), background-color 140ms var(--ease-out);
   transform-origin: left center;
+}
+.lyric-line:active {
+  background: rgba(255, 255, 255, 0.08);
 }
 .lyric-line.is-active {
   color: var(--ink);

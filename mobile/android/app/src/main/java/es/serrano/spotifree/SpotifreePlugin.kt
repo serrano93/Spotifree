@@ -1,8 +1,16 @@
 package es.serrano.spotifree
 
+import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.PermissionState
@@ -42,22 +50,109 @@ class SpotifreePlugin : Plugin() {
     private lateinit var shareServer: LocalShareServer
     @Volatile private var syncJob: Job? = null
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
+    private val pendingControllerActions = mutableListOf<(MediaController) -> Unit>()
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) = emitPlaybackState()
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = emitPlaybackState()
+        override fun onPlaybackStateChanged(playbackState: Int) = emitPlaybackState()
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = emitPlaybackState()
+        override fun onRepeatModeChanged(repeatMode: Int) = emitPlaybackState()
+    }
+
+    private val positionTicker = object : Runnable {
+        override fun run() {
+            val c = mediaController
+            if (c != null && c.isPlaying) {
+                emitPlaybackState()
+            }
+            mainHandler.postDelayed(this, 500)
+        }
+    }
+
     override fun load() {
         store = LibraryStore(context)
         shareServer = LocalShareServer(store) { st ->
             notifyListeners("shareProgress", JSObject.fromJSONObject(st))
         }
-        PlaybackService.stateListener = { st ->
-            notifyListeners("playbackState", JSObject.fromJSONObject(st))
-        }
+        mainHandler.postDelayed(positionTicker, 500)
     }
 
     override fun handleOnDestroy() {
+        mainHandler.removeCallbacks(positionTicker)
         syncJob?.cancel()
         shareServer.stop()
-        PlaybackService.stateListener = null
+        mediaController?.removeListener(playerListener)
+        mediaController = null
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        pendingControllerActions.clear()
         scope.cancel()
         super.handleOnDestroy()
+    }
+
+    private fun withController(action: (MediaController) -> Unit) {
+        mainHandler.post {
+            val existing = mediaController
+            if (existing != null) {
+                action(existing)
+                return@post
+            }
+            pendingControllerActions.add(action)
+            if (controllerFuture != null) return@post
+
+            val sessionToken = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+            val future = MediaController.Builder(context, sessionToken).buildAsync()
+            controllerFuture = future
+            future.addListener(
+                {
+                    try {
+                        val c = future.get()
+                        mediaController = c
+                        c.addListener(playerListener)
+                        val queued = pendingControllerActions.toList()
+                        pendingControllerActions.clear()
+                        for (fn in queued) fn(c)
+                        emitPlaybackState()
+                    } catch (_: Exception) {
+                        controllerFuture = null
+                        pendingControllerActions.clear()
+                    }
+                },
+                ContextCompat.getMainExecutor(context),
+            )
+        }
+    }
+
+    private fun buildPlaybackState(c: MediaController?): JSONObject {
+        if (c == null) {
+            return JSONObject()
+                .put("trackId", JSONObject.NULL)
+                .put("playing", false)
+                .put("positionMs", 0L)
+                .put("durationMs", 0L)
+                .put("queueIndex", -1)
+                .put("queueSize", 0)
+                .put("shuffle", false)
+                .put("repeatMode", 0)
+        }
+        val dur = if (c.duration > 0) c.duration else 0L
+        return JSONObject()
+            .put("trackId", c.currentMediaItem?.mediaId ?: JSONObject.NULL)
+            .put("playing", c.isPlaying)
+            .put("positionMs", maxOf(0L, c.currentPosition))
+            .put("durationMs", dur)
+            .put("queueIndex", c.currentMediaItemIndex)
+            .put("queueSize", c.mediaItemCount)
+            .put("shuffle", c.shuffleModeEnabled)
+            .put("repeatMode", c.repeatMode)
+    }
+
+    private fun emitPlaybackState() {
+        notifyListeners("playbackState", JSObject.fromJSONObject(buildPlaybackState(mediaController)))
     }
 
     // ---- Biblioteca ----
@@ -372,11 +467,11 @@ class SpotifreePlugin : Plugin() {
         call.resolve(JSObject.fromJSONObject(shareServer.status()))
     }
 
-    // ---- Reproducción nativa Media3 ----
+    // ---- Reproducción nativa Media3 via MediaController ----
     @PluginMethod
     fun playQueue(call: PluginCall) {
         val idsArr: JSONArray = call.getArray("trackIds") ?: JSArray()
-        val startIndex = call.getInt("startIndex", 0) ?: 0
+        val startIndex = (call.data.opt("startIndex") as? Number)?.toInt() ?: 0
         val autoPlay = call.getBoolean("autoPlay", true) ?: true
         val map = store.listTracks().associateBy { it.id }
         val items = buildList {
@@ -386,76 +481,97 @@ class SpotifreePlugin : Plugin() {
                 add(PlaybackService.buildMediaItem(store, t))
             }
         }
-        PlaybackService.ensureAndRun(context) { svc ->
-            svc.loadQueue(items, startIndex, autoPlay)
+        if (items.isEmpty()) {
+            call.resolve(JSObject().put("ok", false))
+            return
+        }
+        val safeIdx = startIndex.coerceIn(0, items.lastIndex)
+        withController { c ->
+            c.setMediaItems(items, safeIdx, 0L)
+            c.prepare()
+            if (autoPlay) c.play()
+            emitPlaybackState()
         }
         call.resolve(JSObject().put("ok", true))
     }
 
     @PluginMethod
     fun togglePlay(call: PluginCall) {
-        PlaybackService.ensureAndRun(context) { it.togglePlay() }
+        withController { c ->
+            if (c.isPlaying) c.pause() else c.play()
+            emitPlaybackState()
+        }
         call.resolve(JSObject().put("ok", true))
     }
 
     @PluginMethod
     fun pause(call: PluginCall) {
-        PlaybackService.instance?.let { PlaybackService.ensureAndRun(context) { s -> s.pause() } }
+        mediaController?.let {
+            mainHandler.post {
+                it.pause()
+                emitPlaybackState()
+            }
+        }
         call.resolve(JSObject().put("ok", true))
     }
 
     @PluginMethod
     fun next(call: PluginCall) {
-        PlaybackService.ensureAndRun(context) { it.next() }
+        withController { c ->
+            if (c.hasNextMediaItem()) c.seekToNextMediaItem()
+            emitPlaybackState()
+        }
         call.resolve(JSObject().put("ok", true))
     }
 
     @PluginMethod
     fun prev(call: PluginCall) {
-        PlaybackService.ensureAndRun(context) { it.prev() }
+        withController { c ->
+            if (c.currentPosition > 3000L || !c.hasPreviousMediaItem()) {
+                c.seekTo(0L)
+            } else {
+                c.seekToPreviousMediaItem()
+            }
+            emitPlaybackState()
+        }
         call.resolve(JSObject().put("ok", true))
     }
 
     @PluginMethod
     fun seekTo(call: PluginCall) {
-        val pos = call.getLong("positionMs", 0L) ?: 0L
-        PlaybackService.ensureAndRun(context) { it.seekTo(pos) }
+        // org.json parsea números < 2^31 como Integer, por eso call.getLong() devolvía 0L siempre.
+        val pos = maxOf(0L, (call.data.opt("positionMs") as? Number)?.toLong() ?: 0L)
+        withController { c ->
+            c.seekTo(pos)
+            emitPlaybackState()
+        }
         call.resolve(JSObject().put("ok", true))
     }
 
     @PluginMethod
     fun setShuffle(call: PluginCall) {
         val enabled = call.getBoolean("enabled", false) ?: false
-        PlaybackService.ensureAndRun(context) { it.setShuffle(enabled) }
+        withController { c ->
+            c.shuffleModeEnabled = enabled
+            emitPlaybackState()
+        }
         call.resolve(JSObject().put("ok", true))
     }
 
     @PluginMethod
     fun setRepeat(call: PluginCall) {
-        val mode = call.getInt("mode", 0) ?: 0
-        PlaybackService.ensureAndRun(context) { it.setRepeat(mode) }
+        val mode = ((call.data.opt("mode") as? Number)?.toInt() ?: 0).coerceIn(0, 2)
+        withController { c ->
+            c.repeatMode = mode
+            emitPlaybackState()
+        }
         call.resolve(JSObject().put("ok", true))
     }
 
     @PluginMethod
     fun getPlaybackState(call: PluginCall) {
-        val svc = PlaybackService.instance
-        if (svc == null) {
-            call.resolve(
-                JSObject()
-                    .put("trackId", JSONObject.NULL)
-                    .put("playing", false)
-                    .put("positionMs", 0)
-                    .put("durationMs", 0)
-                    .put("queueIndex", -1)
-                    .put("queueSize", 0)
-                    .put("shuffle", false)
-                    .put("repeatMode", 0)
-            )
-            return
-        }
-        activity.runOnUiThread {
-            call.resolve(JSObject.fromJSONObject(svc.currentState()))
+        mainHandler.post {
+            call.resolve(JSObject.fromJSONObject(buildPlaybackState(mediaController)))
         }
     }
 }
