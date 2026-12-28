@@ -17,6 +17,7 @@ class Config:
     prebuffer_s: float = 1.2        # buffer circular contra latencia de SMTC
     auto_start_recording: bool = False
     start_with_windows: bool = False
+    reduced_motion: bool = False    # desactiva animaciones en la UI web
     dedupe: str = "smart"           # "smart" | "skip" | "off"
     skip_ads: bool = True
     separate_incomplete: bool = True

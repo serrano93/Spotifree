@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "winrec"
-version = "0.5.0"
+version = "0.6.0"
 description = "Captura audio loopback + metadatos SMTC en Windows"
 requires-python = ">=3.10,<3.13"
 dependencies = [
@@ -16,6 +16,7 @@ dependencies = [
   "mutagen>=1.47",
   "pystray>=0.19",
   "pillow>=10.0",
+  "pywebview>=6.0",
   "winrt-runtime>=2.0",
   "winrt-Windows.Media.Control>=2.0",
   "winrt-Windows.Foundation>=2.0",
@@ -31,3 +32,6 @@ winrec-ui = "winrec.ui:main"
 
 [tool.setuptools.packages.find]
 include = ["winrec*"]
+
+[tool.setuptools.package-data]
+winrec = ["web/*"]

@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="es" data-motion="full">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Spotifree</title>
+  <link rel="icon" href="/icon.ico" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app-shell">
+    <!-- Barra superior con blur -->
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-logo" viewBox="0 0 64 64" aria-hidden="true">
+          <circle cx="32" cy="32" r="30" fill="#1DB954" />
+          <text x="32" y="49" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-weight="700" font-size="48" fill="#121212">f</text>
+        </svg>
+        <div class="brand-text">
+          <span class="brand-name">Spotifree</span>
+          <span class="brand-ver" id="app-version">v0.6</span>
+        </div>
+      </div>
+
+      <div class="status-pill" id="status-pill" data-state="stopped" role="status" aria-live="polite">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span class="status-label" id="status-label">Detenido</span>
+        <span class="status-timer" id="status-timer"></span>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="ghost-btn" id="btn-motion" type="button" title="Activar o desactivar animaciones (Motion UI)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v3m0 12v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M3 12h3m12 0h3M4.9 19.1 7 17m10-10 2.1-2.1" />
+          </svg>
+          <span id="motion-label">Motion: Sí</span>
+        </button>
+
+        <button class="primary-btn" id="btn-toggle" type="button" data-running="false">
+          <span class="btn-dot" aria-hidden="true"></span>
+          <span id="toggle-label">Iniciar grabación</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Contenido principal -->
+    <main class="workspace" id="workspace">
+      <!-- Vista 1: En directo -->
+      <section class="view is-active" id="view-live" data-view="live" aria-label="En directo">
+        <article class="hero-card" id="hero-card">
+          <div class="hero-ambient" id="hero-ambient" aria-hidden="true"></div>
+          <div class="hero-inner">
+            <div class="cover-frame hero-cover-wrap">
+              <img id="hero-cover" class="cover-img hidden" alt="" />
+              <div class="cover-placeholder" id="hero-cover-placeholder" aria-hidden="true">
+                <svg viewBox="0 0 64 64" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <circle cx="32" cy="32" r="22" opacity="0.5" />
+                  <circle cx="32" cy="32" r="6" fill="currentColor" stroke="none" />
+                </svg>
+              </div>
+            </div>
+
+            <div class="hero-meta">
+              <div class="hero-eyebrow-row">
+                <span class="eyebrow">Reproduciendo ahora</span>
+                <span class="source-badge" id="source-badge"></span>
+              </div>
+              <h1 class="hero-title" id="hero-title">Sin pista activa</h1>
+              <p class="hero-sub" id="hero-sub">Pulsa «Iniciar grabación» y dale al play en Spotify para aislar y guardar cada canción.</p>
+
+              <div class="vu-wrap" aria-label="Nivel de audio en directo">
+                <span class="vu-caption">Nivel</span>
+                <div class="vu-track">
+                  <div class="vu-fill" id="vu-fill"></div>
+                  <div class="vu-peak" id="vu-peak"></div>
+                </div>
+              </div>
+
+              <div class="profile-chips" id="profile-chips"></div>
+            </div>
+          </div>
+        </article>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Capturas de esta sesión</h2>
+            <span class="panel-meta" id="session-count">0 pistas</span>
+          </div>
+          <div class="track-list" id="session-list">
+            <div class="empty-state">
+              <p>Todavía no has capturado ninguna pista en esta sesión.</p>
+              <span class="empty-hint">Cada canción aparecerá aquí con su estado, duración y metadatos en tiempo real.</span>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <!-- Vista 2: Biblioteca -->
+      <section class="view" id="view-library" data-view="library" aria-label="Biblioteca">
+        <div class="lib-toolbar">
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <input id="lib-search" type="search" placeholder="Buscar título, artista, álbum o género…" autocomplete="off" />
+          </div>
+
+          <div class="segmented" role="tablist" aria-label="Filtrar biblioteca">
+            <button class="seg-btn is-active" type="button" data-filter="all" role="tab" aria-selected="true">Todas</button>
+            <button class="seg-btn" type="button" data-filter="complete" role="tab" aria-selected="false">Completas</button>
+            <button class="seg-btn" type="button" data-filter="incomplete" role="tab" aria-selected="false">Incompletas</button>
+          </div>
+
+          <span class="lib-stats" id="lib-stats">0 pistas</span>
+
+          <div class="lib-actions">
+            <button class="soft-btn" id="btn-maint" type="button">Repasar</button>
+            <button class="soft-btn accent-outline" id="btn-export" type="button">Exportar música</button>
+          </div>
+        </div>
+
+        <div class="track-grid" id="lib-grid"></div>
+      </section>
+
+      <!-- Vista 3: Ajustes -->
+      <section class="view" id="view-settings" data-view="settings" aria-label="Ajustes">
+        <div class="settings-layout">
+          <article class="settings-card settings-wide">
+            <h2>Fuente de audio</h2>
+            <p class="settings-desc">Elige qué aplicación aislar (sin sonidos de Windows) o selecciona un endpoint completo.</p>
+
+            <div class="field-grid">
+              <label class="field">
+                <span>Aplicación</span>
+                <input id="set-app" list="app-suggestions" placeholder="Spotify" />
+                <datalist id="app-suggestions">
+                  <option value="Spotify"></option>
+                  <option value="chrome"></option>
+                  <option value="msedge"></option>
+                </datalist>
+              </label>
+
+              <label class="field">
+                <span>Dispositivo loopback</span>
+                <div class="inline-row">
+                  <select id="set-device"></select>
+                  <button class="icon-btn" id="btn-refresh-devices" type="button" title="Refrescar dispositivos" aria-label="Refrescar dispositivos">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                  </button>
+                </div>
+              </label>
+
+              <label class="field field-full">
+                <span>Carpeta de capturas</span>
+                <div class="inline-row">
+                  <input id="set-out-dir" type="text" readonly />
+                  <button class="soft-btn" id="btn-pick-dir" type="button">Elegir…</button>
+                  <button class="soft-btn" id="btn-open-dir" type="button">Abrir</button>
+                </div>
+              </label>
+            </div>
+
+            <div class="switch-list inline-switches">
+              <label class="switch-row">
+                <input type="checkbox" id="set-isolate" />
+                <span class="switch-track" aria-hidden="true"></span>
+                <span>Aislar solo esta app (sin sonidos ni notificaciones de Windows)</span>
+              </label>
+            </div>
+          </article>
+
+          <article class="settings-card">
+            <h2>Calidad y archivos</h2>
+            <div class="field-grid single-col">
+              <label class="field">
+                <span>Formato de salida</span>
+                <select id="set-format">
+                  <option value="opus">Opus (~190 kbps · recomendado)</option>
+                  <option value="flac">FLAC (sin pérdida)</option>
+                  <option value="mp3">MP3 (~190 kbps)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Duplicados</span>
+                <select id="set-dedupe">
+                  <option value="smart">Inteligente (reemplaza si mejora)</option>
+                  <option value="skip">Omitir duplicados</option>
+                  <option value="off">Desactivado</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Pre-buffer circular (segundos)</span>
+                <input id="set-prebuffer" type="number" min="0" max="5" step="0.1" />
+              </label>
+            </div>
+
+            <div class="switch-list">
+              <label class="switch-row"><input type="checkbox" id="set-trim" /><span class="switch-track" aria-hidden="true"></span><span>Recortar silencios al cerrar</span></label>
+              <label class="switch-row"><input type="checkbox" id="set-seek-split" /><span class="switch-track" aria-hidden="true"></span><span>Cortar pista al hacer seek</span></label>
+              <label class="switch-row"><input type="checkbox" id="set-skip-ads" /><span class="switch-track" aria-hidden="true"></span><span>Saltar anuncios de Spotify</span></label>
+              <label class="switch-row"><input type="checkbox" id="set-sep-inc" /><span class="switch-track" aria-hidden="true"></span><span>Separar incompletas</span></label>
+              <label class="switch-row"><input type="checkbox" id="set-organize" /><span class="switch-track" aria-hidden="true"></span><span>Ordenar como Artista / Álbum</span></label>
+            </div>
+          </article>
+
+          <article class="settings-card">
+            <h2>Metadatos y sistema</h2>
+            <div class="switch-list">
+              <label class="switch-row"><input type="checkbox" id="set-enrich" /><span class="switch-track" aria-hidden="true"></span><span>Enriquecer (iTunes → Deezer → MB)</span></label>
+              <label class="switch-row"><input type="checkbox" id="set-artwork" /><span class="switch-track" aria-hidden="true"></span><span>Descargar carátula HD</span></label>
+              <label class="switch-row"><input type="checkbox" id="set-lyrics" /><span class="switch-track" aria-hidden="true"></span><span>Letras sincronizadas (.lrc)</span></label>
+              <label class="switch-row"><input type="checkbox" id="set-tags" /><span class="switch-track" aria-hidden="true"></span><span>Incrustar tags y portada</span></label>
+              <label class="switch-row"><input type="checkbox" id="set-replaygain" /><span class="switch-track" aria-hidden="true"></span><span>Calcular ReplayGain</span></label>
+              <label class="switch-row"><input type="checkbox" id="set-playlists" /><span class="switch-track" aria-hidden="true"></span><span>Playlists .m3u8 automáticas</span></label>
+              <hr class="sep" />
+              <label class="switch-row"><input type="checkbox" id="set-auto-rec" /><span class="switch-track" aria-hidden="true"></span><span>Empezar a grabar al abrir</span></label>
+              <label class="switch-row"><input type="checkbox" id="set-startup" /><span class="switch-track" aria-hidden="true"></span><span>Arrancar con Windows en bandeja</span></label>
+              <label class="switch-row"><input type="checkbox" id="set-reduced-motion" /><span class="switch-track" aria-hidden="true"></span><span>Reducir animaciones</span></label>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <!-- Dock inferior flotante con Magnification -->
+    <nav class="dock" id="dock" aria-label="Navegación principal">
+      <button class="dock-item is-active" type="button" data-nav="live" data-tip="En directo" aria-label="En directo">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h3l2-6 4 12 3-8 2 4h6"/></svg>
+      </button>
+      <button class="dock-item" type="button" data-nav="library" data-tip="Biblioteca" aria-label="Biblioteca">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/></svg>
+      </button>
+      <button class="dock-item" type="button" data-nav="settings" data-tip="Ajustes" aria-label="Ajustes">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01A1.65 1.65 0 0 0 9 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+      <span class="dock-sep" aria-hidden="true"></span>
+      <button class="dock-item" type="button" data-action="folder" data-tip="Abrir carpeta" aria-label="Abrir carpeta">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      </button>
+      <button class="dock-item" type="button" data-action="export" data-tip="Exportar música" aria-label="Exportar música">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+      </button>
+      <button class="dock-item" type="button" data-action="tray" data-tip="A bandeja" aria-label="Minimizar a bandeja">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14h4l2 3h4l2-3h4"/><path d="M4 14V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Overlay de detalle y reproductor (Blur + Shared element) -->
+  <div class="detail-overlay hidden" id="detail-overlay" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+    <div class="detail-card" id="detail-card">
+      <button class="detail-close" id="detail-close" type="button" aria-label="Cerrar detalle">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+
+      <div class="detail-top">
+        <div class="cover-frame detail-cover-wrap" id="detail-cover-wrap">
+          <img id="detail-cover" class="cover-img hidden" alt="" />
+          <div class="cover-placeholder" id="detail-cover-placeholder" aria-hidden="true">♪</div>
+        </div>
+        <div class="detail-info">
+          <span class="eyebrow" id="detail-eyebrow">Pista guardada</span>
+          <h2 class="detail-title" id="detail-title">—</h2>
+          <p class="detail-sub" id="detail-sub">—</p>
+          <div class="detail-chips" id="detail-chips"></div>
+          <div class="detail-buttons">
+            <button class="soft-btn" id="detail-reveal" type="button">Mostrar en carpeta</button>
+            <button class="danger-btn" id="detail-delete" type="button">Borrar</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Reproductor integrado -->
+      <div class="player-box">
+        <audio id="detail-audio" preload="metadata"></audio>
+        <button class="play-circle" id="player-toggle" type="button" aria-label="Reproducir o pausar">
+          <svg id="icon-play" viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>
+          <svg id="icon-pause" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+        </button>
+        <span class="player-time" id="player-cur">00:00</span>
+        <input class="player-seek" id="player-seek" type="range" min="0" max="100" value="0" step="0.1" aria-label="Posición de reproducción" />
+        <span class="player-time" id="player-dur">00:00</span>
+        <input class="player-vol" id="player-vol" type="range" min="0" max="1" value="0.9" step="0.02" aria-label="Volumen" />
+      </div>
+
+      <!-- Letras sincronizadas -->
+      <div class="lyrics-box" id="lyrics-box">
+        <div class="lyrics-empty" id="lyrics-empty">Sin letra sincronizada (.lrc) para esta pista.</div>
+        <div class="lyrics-lines" id="lyrics-lines"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Diálogo nativo de confirmación -->
+  <dialog class="confirm-dialog" id="confirm-dialog">
+    <h3 id="confirm-title">Confirmar</h3>
+    <p id="confirm-body">¿Continuar?</p>
+    <div class="dialog-actions">
+      <button class="soft-btn" id="confirm-cancel" type="button">Cancelar</button>
+      <button class="primary-btn" id="confirm-ok" type="button">Aceptar</button>
+    </div>
+  </dialog>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

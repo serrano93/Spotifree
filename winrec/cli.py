@@ -63,7 +63,8 @@ def main():
     ap.add_argument("--itunes-interval", type=float, default=3.1)
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--probe", action="store_true", help="solo prueba: muestra eventos SMTC y sale")
-    ap.add_argument("--ui", action="store_true", help="abre la interfaz gráfica")
+    ap.add_argument("--ui", action="store_true", help="abre la interfaz gráfica moderna (WebView2)")
+    ap.add_argument("--legacy-ui", action="store_true", help="abre la interfaz clásica Tkinter")
     ap.add_argument("--tray", action="store_true", help="abre la interfaz minimizada en la bandeja del sistema")
     ap.add_argument("--fix", action="store_true", help="mantenimiento por lotes: re-enriquece, etiqueta y convierte")
     ap.add_argument(
@@ -172,10 +173,10 @@ def main():
         )
         return
 
-    if args.ui or args.tray:
+    if args.ui or args.tray or args.legacy_ui:
         from .ui import run_ui
 
-        run_ui(cfg)
+        run_ui(cfg, legacy=args.legacy_ui)
         return
 
     # modo probe: solo mostrar eventos y salir con Ctrl+C

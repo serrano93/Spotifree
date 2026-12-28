@@ -33,6 +33,7 @@ _PERSISTED_FIELDS = (
     "prebuffer_s",
     "auto_start_recording",
     "start_with_windows",
+    "reduced_motion",
 )
 
 
